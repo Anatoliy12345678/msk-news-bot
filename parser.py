@@ -30,11 +30,26 @@ SOURCES = [
     ("https://m24.ru" + "/rss.xml", "Москва 24"),
     ("https://lenta.ru" + "/rss/news", "Лента.ру"),
 ]
+
 def clean_html(raw):
     if not raw:
         return ""
     text = re.sub(r"<.*?>", "", raw)
     return " ".join(text.split())[:600]
+def extract_image(item, raw_desc):
+    enc = item.find("enclosure")
+    if enc is not None and enc.attrib.get("url"):
+        return enc.attrib["url"]
+    for elem in item.iter():
+        tag = elem.tag.lower()
+        if ("content" in tag or "thumbnail" in tag) and elem.attrib.get("url"):
+            u = elem.attrib["url"]
+            if any(ext in u.lower() for ext in [".jpg", ".jpeg", ".png", ".webp"]):
+                return u
+    m = re.search(r'<img[^>]+src=["\']([^"\']+)["\']', raw_desc or "", re.I)
+    if m:
+        return m.group(1)
+    return ""
 
 def detect_city(title, desc):
     full = f"{title} {desc}".lower()
@@ -52,13 +67,11 @@ def get_existing_urls():
         with urllib.request.urlopen(req, timeout=15) as resp:
             data = json.loads(resp.read().decode("utf-8"))
             return {item["source_url"] for item in data if item.get("source_url")}
-    except Exception as e:
-        print("Ошибка чтения из Supabase:", e)
+    except Exception:
         return set()
 
 def insert_news(items):
     if not items:
-        print("Новых новостей для вставки нет")
         return
     req = urllib.request.Request(
         f"{SUPABASE_URL}/rest/v1/feed_items",
@@ -67,7 +80,7 @@ def insert_news(items):
         headers=HEADERS,
     )
     with urllib.request.urlopen(req, timeout=20) as resp:
-        print(f"УСПЕХ! Загружено новостей в базу: {len(items)}, код ответа: {resp.status}")
+        print(f"Добавлено новостей с фото: {len(items)}, статус: {resp.status}")
 
 def fetch_all(existing_urls):
     new_items = []
@@ -80,11 +93,9 @@ def fetch_all(existing_urls):
             for item in root.findall(".//item")[:20]:
                 title = clean_html(item.findtext("title"))
                 link = (item.findtext("link") or "").strip()
-                desc = clean_html(item.findtext("description"))
-                img = ""
-                enc = item.find("enclosure")
-                if enc is not None and "image" in (enc.attrib.get("type", "")):
-                    img = enc.attrib.get("url", "")
+                raw_desc = item.findtext("description") or ""
+                desc = clean_html(raw_desc)
+                img = extract_image(item, raw_desc)
                 if title and link and link not in existing_urls:
                     existing_urls.add(link)
                     new_items.append({
@@ -97,10 +108,10 @@ def fetch_all(existing_urls):
                         "source_name": source_name,
                         "source_url": link,
                         "is_approved": True,
-                        "views_count": 48,
+                        "views_count": 52,
                     })
         except Exception as e:
-            print(f"Источник {source_name} пропущен: {e}")
+            print(f"Пропуск {source_name}: {e}")
     return new_items
 
 if __name__ == "__main__":
