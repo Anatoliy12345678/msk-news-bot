@@ -7,6 +7,12 @@ import json
 SUPABASE_URL = os.environ["SUPABASE_URL"]
 SUPABASE_KEY = os.environ["SUPABASE_KEY"]
 
+HEADERS = {
+    "apikey": SUPABASE_KEY,
+    "Content-Type": "application/json",
+    "Prefer": "return=minimal",
+}
+
 CITY_KEYWORDS = {
     "odintsovo": ["одинцов", "голицын", "вязём", "вязем", "звенигород", "кубинк", "барвих"],
     "lyubertsy": ["люберц", "люберец", "котельник", "дзержинск", "лыткарин", "малаховк"],
@@ -21,10 +27,9 @@ CITY_KEYWORDS = {
 SOURCES = [
     ("https://riamo.ru" + "/rss/", "РИАМО"),
     ("https://moslenta.ru" + "/exports/rss", "Мослента"),
-    ("https://bezformata.com" + "/rss.xml", "БезФормата МО"),
     ("https://m24.ru" + "/rss.xml", "Москва 24"),
+    ("https://lenta.ru" + "/rss/news", "Лента.ру"),
 ]
-
 def clean_html(raw):
     if not raw:
         return ""
@@ -41,31 +46,28 @@ def detect_city(title, desc):
 def get_existing_urls():
     req = urllib.request.Request(
         f"{SUPABASE_URL}/rest/v1/feed_items?select=source_url&item_type=eq.news&order=id.desc&limit=500",
-        headers={"apikey": SUPABASE_KEY, "Authorization": f"Bearer {SUPABASE_KEY}"},
+        headers={"apikey": SUPABASE_KEY},
     )
     try:
         with urllib.request.urlopen(req, timeout=15) as resp:
             data = json.loads(resp.read().decode("utf-8"))
             return {item["source_url"] for item in data if item.get("source_url")}
-    except Exception:
+    except Exception as e:
+        print("Ошибка чтения из Supabase:", e)
         return set()
 
 def insert_news(items):
     if not items:
+        print("Новых новостей для вставки нет")
         return
     req = urllib.request.Request(
         f"{SUPABASE_URL}/rest/v1/feed_items",
         data=json.dumps(items).encode("utf-8"),
         method="POST",
-        headers={
-            "apikey": SUPABASE_KEY,
-            "Authorization": f"Bearer {SUPABASE_KEY}",
-            "Content-Type": "application/json",
-            "Prefer": "return=minimal",
-        },
+        headers=HEADERS,
     )
     with urllib.request.urlopen(req, timeout=20) as resp:
-        print(f"Добавлено новостей: {len(items)}, статус: {resp.status}")
+        print(f"УСПЕХ! Загружено новостей в базу: {len(items)}, код ответа: {resp.status}")
 
 def fetch_all(existing_urls):
     new_items = []
@@ -75,7 +77,7 @@ def fetch_all(existing_urls):
             with urllib.request.urlopen(req, timeout=15) as resp:
                 xml_data = resp.read()
             root = ET.fromstring(xml_data)
-            for item in root.findall(".//item")[:25]:
+            for item in root.findall(".//item")[:20]:
                 title = clean_html(item.findtext("title"))
                 link = (item.findtext("link") or "").strip()
                 desc = clean_html(item.findtext("description"))
@@ -98,7 +100,7 @@ def fetch_all(existing_urls):
                         "views_count": 48,
                     })
         except Exception as e:
-            print(f"Пропуск {source_name}: {e}")
+            print(f"Источник {source_name} пропущен: {e}")
     return new_items
 
 if __name__ == "__main__":
