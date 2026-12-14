@@ -7,17 +7,22 @@ import json
 SUPABASE_URL = os.environ["SUPABASE_URL"]
 SUPABASE_KEY = os.environ["SUPABASE_KEY"]
 
-FEEDS = [
-    ("moscow", "https://riamo.ru" + "/rss/", "РИАМО"),
-    ("moscow", "https://moslenta.ru" + "/exports/rss", "Мослента"),
-    ("odintsovo", "https://regions.ru" + "/odintsovo/rss", "Regions.ru Одинцово"),
-    ("lyubertsy", "https://regions.ru" + "/lyubertsy/rss", "Regions.ru Люберцы"),
-    ("balashikha", "https://regions.ru" + "/balashikha/rss", "Regions.ru Балашиха"),
-    ("khimki", "https://regions.ru" + "/khimki/rss", "Regions.ru Химки"),
-    ("krasnogorsk", "https://regions.ru" + "/krasnogorsk/rss", "Regions.ru Красногорск"),
-    ("podolsk", "https://regions.ru" + "/podolsk/rss", "Regions.ru Подольск"),
-    ("mytishchi", "https://regions.ru" + "/mytishchi/rss", "Regions.ru Мытищи"),
-    ("korolev", "https://regions.ru" + "/korolev/rss", "Regions.ru Королёв"),
+CITY_KEYWORDS = {
+    "odintsovo": ["одинцов", "голицын", "вязём", "вязем", "звенигород", "кубинк", "барвих"],
+    "lyubertsy": ["люберц", "люберец", "котельник", "дзержинск", "лыткарин", "малаховк"],
+    "balashikha": ["балаших", "железнодорожн", "реутов", "салтыковк"],
+    "khimki": ["химк", "сходн", "шереметьев"],
+    "krasnogorsk": ["красногорск", "нахабин", "павшинск"],
+    "podolsk": ["подольск", "климовск", "щербинк"],
+    "mytishchi": ["мытищ", "пироговск"],
+    "korolev": ["королёв", "королев", "юбилейн"],
+}
+
+SOURCES = [
+    ("https://riamo.ru" + "/rss/", "РИАМО"),
+    ("https://moslenta.ru" + "/exports/rss", "Мослента"),
+    ("https://bezformata.com" + "/rss.xml", "БезФормата МО"),
+    ("https://m24.ru" + "/rss.xml", "Москва 24"),
 ]
 
 def clean_html(raw):
@@ -26,20 +31,23 @@ def clean_html(raw):
     text = re.sub(r"<.*?>", "", raw)
     return " ".join(text.split())[:600]
 
+def detect_city(title, desc):
+    full = f"{title} {desc}".lower()
+    for city_id, words in CITY_KEYWORDS.items():
+        if any(w in full for w in words):
+            return city_id
+    return "moscow"
+
 def get_existing_urls():
     req = urllib.request.Request(
         f"{SUPABASE_URL}/rest/v1/feed_items?select=source_url&item_type=eq.news&order=id.desc&limit=500",
-        headers={
-            "apikey": SUPABASE_KEY,
-            "Authorization": f"Bearer {SUPABASE_KEY}",
-        },
+        headers={"apikey": SUPABASE_KEY, "Authorization": f"Bearer {SUPABASE_KEY}"},
     )
     try:
         with urllib.request.urlopen(req, timeout=15) as resp:
             data = json.loads(resp.read().decode("utf-8"))
             return {item["source_url"] for item in data if item.get("source_url")}
-    except Exception as e:
-        print("Ошибка чтения базы:", e)
+    except Exception:
         return set()
 
 def insert_news(items):
@@ -59,42 +67,41 @@ def insert_news(items):
     with urllib.request.urlopen(req, timeout=20) as resp:
         print(f"Добавлено новостей: {len(items)}, статус: {resp.status}")
 
-def fetch_rss(location_id, url, source_name, existing_urls):
+def fetch_all(existing_urls):
     new_items = []
-    try:
-        req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
-        with urllib.request.urlopen(req, timeout=15) as resp:
-            xml_data = resp.read()
-        root = ET.fromstring(xml_data)
-        for item in root.findall(".//item")[:8]:
-            title = clean_html(item.findtext("title"))
-            link = (item.findtext("link") or "").strip()
-            desc = clean_html(item.findtext("description"))
-            img = ""
-            enclosure = item.find("enclosure")
-            if enclosure is not None and "image" in (enclosure.attrib.get("type", "")):
-                img = enclosure.attrib.get("url", "")
-            if title and link and link not in existing_urls:
-                existing_urls.add(link)
-                new_items.append({
-                    "location_id": location_id,
-                    "item_type": "news",
-                    "tag": "Новости",
-                    "title": title,
-                    "body": desc,
-                    "image_url": img,
-                    "source_name": source_name,
-                    "source_url": link,
-                    "is_approved": True,
-                    "views_count": 45,
-                })
-    except Exception as e:
-        print(f"Пропуск {source_name}: {e}")
+    for url, source_name in SOURCES:
+        try:
+            req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
+            with urllib.request.urlopen(req, timeout=15) as resp:
+                xml_data = resp.read()
+            root = ET.fromstring(xml_data)
+            for item in root.findall(".//item")[:25]:
+                title = clean_html(item.findtext("title"))
+                link = (item.findtext("link") or "").strip()
+                desc = clean_html(item.findtext("description"))
+                img = ""
+                enc = item.find("enclosure")
+                if enc is not None and "image" in (enc.attrib.get("type", "")):
+                    img = enc.attrib.get("url", "")
+                if title and link and link not in existing_urls:
+                    existing_urls.add(link)
+                    new_items.append({
+                        "location_id": detect_city(title, desc),
+                        "item_type": "news",
+                        "tag": "Новости",
+                        "title": title,
+                        "body": desc,
+                        "image_url": img,
+                        "source_name": source_name,
+                        "source_url": link,
+                        "is_approved": True,
+                        "views_count": 48,
+                    })
+        except Exception as e:
+            print(f"Пропуск {source_name}: {e}")
     return new_items
 
 if __name__ == "__main__":
     existing = get_existing_urls()
-    all_new = []
-    for loc_id, rss_url, src in FEEDS:
-        all_new.extend(fetch_rss(loc_id, rss_url, src, existing))
-    insert_news(all_new)
+    items = fetch_all(existing)
+    insert_news(items)
