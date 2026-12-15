@@ -21,38 +21,39 @@ HEADERS = {
 
 CITIES = {
     "moscow": ["москв", "собянин", "столиц", "мцд", "метро"],
-    "odintsovo": ["одинцов", "звенигород", "голицын", "кубинк", "барвих", "рублев", "вязем", "жаворонк"],
-    "lyubertsy": ["люберц", "котельник", "дзержинск", "лыткарин", "малаховк", "томила", "октябрьск"],
-    "balashikha": ["балаших", "железнодорожн", "реутов", "салтыковк", "кучин", "заря"],
-    "khimki": ["химк", "сходн", "шереметьев", "куркин", "подрезков"],
-    "krasnogorsk": ["красногорск", "нахабин", "павшинск", "опалих", "путилков", "архангельск"],
-    "podolsk": ["подольск", "климовск", "щербинк", "домодедов", "львовск"],
-    "mytishchi": ["мытищ", "пироговск", "медведков", "перловк"],
-    "korolev": ["королев", "королёв", "юбилейн", "болшев", "щелков", "щёлков", "фрязин"],
+    "odintsovo": ["одинцов", "звенигород", "голицын", "кубинк", "барвих", "рублев", "вязем", "жаворонк", "лесной городок", "трехгорк", "трёхгорк"],
+    "lyubertsy": ["люберц", "котельник", "дзержинск", "лыткарин", "малаховк", "томила", "октябрьск", "красков"],
+    "balashikha": ["балаших", "железнодорожн", "реутов", "салтыковк", "кучин", "заря", "павлин"],
+    "khimki": ["химк", "сходн", "шереметьев", "куркин", "подрезков", "фирсановк", "левобережн"],
+    "krasnogorsk": ["красногорск", "нахабин", "павшинск", "опалих", "путилков", "архангельск", "ильинск"],
+    "podolsk": ["подольск", "климовск", "щербинк", "домодедов", "львовск", "дубровиц", "кузнечик"],
+    "mytishchi": ["мытищ", "пироговск", "медведков", "перловк", "тайнинск", "вешк"],
+    "korolev": ["королев", "королёв", "юбилейн", "болшев", "щелков", "щёлков", "фрязин", "мытищинск"],
 }
 
-CITY_SOURCES = {
-    "odintsovo": ("Одинцово", "odincovo"),
-    "lyubertsy": ("Люберцы", "lubertsy"),
-    "balashikha": ("Балашиха", "balashiha"),
-    "khimki": ("Химки", "himki"),
-    "krasnogorsk": ("Красногорск", "krasnogorsk"),
-    "podolsk": ("Подольск", "podolsk"),
-    "mytishchi": ("Мытищи", "mytishi"),
-    "korolev": ("Королёв", "korolev"),
+CITY_NAMES_RU = {
+    "odintsovo": "Одинцово",
+    "lyubertsy": "Люберцы",
+    "balashikha": "Балашиха",
+    "khimki": "Химки",
+    "krasnogorsk": "Красногорск",
+    "podolsk": "Подольск",
+    "mytishchi": "Мытищи",
+    "korolev": "Королёв",
 }
 
 DIRECT_FEEDS = [
     (u(["mosregtoday", "ru"], "/rss/"), "Подмосковье сегодня", False),
     (u(["riamo", "ru"], "/rss/"), "РИАМО", False),
     (u(["regions", "ru"], "/rss"), "Regions.ru", False),
-    (u(["www", "mk", "ru"], "/rss/mosobl/index.xml"), "МК Подмосковье", False),
     (u(["www", "m24", "ru"], "/rss.xml"), "Москва 24", True),
-    (u(["www", "mskagency", "ru"], "/rss/news.xml"), "АГН «Москва»", True),
     (u(["tass", "ru"], "/rss/v2.xml"), "ТАСС", True),
     (u(["rssexport", "rbc", "ru"], "/rbcnews/news/30/full.rss"), "РБК", True),
     (u(["ria", "ru"], "/export/rss2/archive/index.xml"), "РИА Новости", True),
-    (u(["www", "vesti", "ru"], "/vesti.rss"), "Вести.Ru", True),
+    (u(["lenta", "ru"], "/rss/news"), "Lenta.ru", True),
+    (u(["rg", "ru"], "/xml/index.xml"), "Российская газета", True),
+    (u(["aif", "ru"], "/rss/news.php"), "Аргументы и Факты", True),
+    (u(["www", "gazeta", "ru"], "/export/rss/lenta.xml"), "Газета.Ru", True),
 ]
 def http_get(url: str, timeout: int = 12) -> tuple:
     req = urllib.request.Request(url, headers=HEADERS)
@@ -119,31 +120,32 @@ def detect_cities(text: str, allow_moscow: bool = True) -> list:
         return ["moscow"]
     return []
 
-def fetch_bezformata_city(city_id: str, city_ru: str, sub: str) -> list:
+def fetch_mosreg_city_search(city_id: str, city_ru: str) -> list:
     results = []
-    base = u([sub, "bezformata", "com"])
+    base = u(["mosregtoday", "ru"])
+    q = urllib.parse.quote(city_ru)
     try:
-        _, raw_bytes = http_get(base + "/", timeout=10)
+        _, raw_bytes = http_get(f"{base}/search/?q={q}", timeout=10)
         page = raw_bytes.decode("utf-8", errors="ignore")
         links = re.findall(
-            r'<a[^>]+href=["\']((?:https?://[^"\']+)?/listnews/[^"\']+)["\'][^>]*>(.*?)</a>',
+            r'<a[^>]+href=["\'](/news/[^"\']+)["\'][^>]*>(.*?)</a>',
             page,
             re.S | re.I,
         )
         seen = set()
-        for href, inner in links:
-            full_url = href if href.startswith("http") else (base + href)
+        for path, inner in links:
+            full_url = base + path
             if full_url in seen:
                 continue
             title = clean_text(inner)
-            if len(title) < 22:
+            if len(title) < 25:
                 continue
             seen.add(full_url)
             img = fetch_og_image(full_url, "")
             results.append({
                 "title": title,
-                "body": f"Городская лента новостей: {city_ru}.",
-                "source_name": f"Новости {city_ru}",
+                "body": f"События и новости округа: {city_ru}.",
+                "source_name": f"Подмосковье сегодня • {city_ru}",
                 "source_url": full_url,
                 "image_url": img,
                 "cities": [city_id],
@@ -151,7 +153,43 @@ def fetch_bezformata_city(city_id: str, city_ru: str, sub: str) -> list:
             if len(results) >= 18:
                 break
     except Exception as e:
-        print(f"Bezformata ({city_id}) warning: {e}")
+        print(f"Mosreg ({city_id}) warning: {e}")
+    return results
+
+def fetch_regions_city_search(city_id: str, city_ru: str) -> list:
+    results = []
+    base = u(["regions", "ru"])
+    q = urllib.parse.quote(city_ru)
+    try:
+        _, raw_bytes = http_get(f"{base}/search?query={q}", timeout=10)
+        page = raw_bytes.decode("utf-8", errors="ignore")
+        links = re.findall(
+            r'<a[^>]+href=["\'](/[^"\']+/news/[^"\']+)["\'][^>]*>(.*?)</a>',
+            page,
+            re.S | re.I,
+        )
+        seen = set()
+        for path, inner in links:
+            full_url = base + path
+            if full_url in seen:
+                continue
+            title = clean_text(inner)
+            if len(title) < 25:
+                continue
+            seen.add(full_url)
+            img = fetch_og_image(full_url, "")
+            results.append({
+                "title": title,
+                "body": f"Городская лента новостей: {city_ru}.",
+                "source_name": f"Regions.ru • {city_ru}",
+                "source_url": full_url,
+                "image_url": img,
+                "cities": [city_id],
+            })
+            if len(results) >= 15:
+                break
+    except Exception as e:
+        print(f"Regions ({city_id}) warning: {e}")
     return results
 def fetch_1tv_news() -> list:
     items = []
@@ -188,7 +226,7 @@ def fetch_1tv_news() -> list:
         print(f"1tv warning: {e}")
     return items
 
-def fetch_rss(url: str, fallback_source: str, allow_moscow: bool = True, limit: int = 80) -> list:
+def fetch_rss(url: str, fallback_source: str, allow_moscow: bool = True, limit: int = 200) -> list:
     results = []
     try:
         _, content = http_get(url, timeout=12)
@@ -251,10 +289,11 @@ def main():
     all_raw.extend(fetch_1tv_news())
 
     for feed_url, src_name, allow_moscow in DIRECT_FEEDS:
-        all_raw.extend(fetch_rss(feed_url, src_name, allow_moscow=allow_moscow, limit=80))
+        all_raw.extend(fetch_rss(feed_url, src_name, allow_moscow=allow_moscow, limit=250))
 
-    for city_id, (city_ru, sub) in CITY_SOURCES.items():
-        all_raw.extend(fetch_bezformata_city(city_id, city_ru, sub))
+    for city_id, city_ru in CITY_NAMES_RU.items():
+        all_raw.extend(fetch_mosreg_city_search(city_id, city_ru))
+        all_raw.extend(fetch_regions_city_search(city_id, city_ru))
 
     existing_ads = fetch_ads_from_supabase()
     seen_keys = set()
