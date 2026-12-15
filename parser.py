@@ -230,7 +230,8 @@ def main():
             records.append({
                 "external_id": ext_id,
                 "type": "news",
-                "city": city,
+                "district": city,
+
                 "title": item["title"],
                 "body": item["body"],
                 "source_name": item["source_name"],
