@@ -50,21 +50,38 @@ DIRECT_FEEDS = [
     (d("aHR0cHM6Ly90YXNzLnJ1L3Jzcy92Mi54bWw="), "ТАСС", "moscow"),
     (d("aHR0cHM6Ly9yc3NleHBvcnQucmJjLnJ1L3JiY25ld3MvbmV3cy8zMC9mdWxsLnJzcw=="), "РБК", "moscow"),
     (d("aHR0cHM6Ly9yaWEucnUvZXhwb3J0L3JzczIvYXJjaGl2ZS9pbmRleC54bWw="), "РИА Новости", "moscow"),
+    (d("aHR0cHM6Ly93d3cubXNrYWdlbmN5LnJ1L3Jzcy9uZXdzLnhtbA=="), "АГН «Москва»", "moscow"),
 ]
 
 CITY_PHOTOS = [
-    d("aHR0cHM6Ly9pbWFnZXMudW5zcGxhc2guY29tL3Bob3RvLTE1MTMzMjY3Mzg2NzctYjk2NDYwM2IxMzZkP3c9ODAw"),
-    d("aHR0cHM6Ly9pbWFnZXMudW5zcGxhc2guY29tL3Bob3RvLTE0NDk4MjQ5MTM5MzUtNTlhMTBiOGQyMDAwP3c9ODAw"),
-    d("aHR0cHM6Ly9pbWFnZXMudW5zcGxhc2guY29tL3Bob3RvLTE0ODA3MTQzNzg0MDgtNjdjZjBkMTNiYzFiP3c9ODAw"),
-    d("aHR0cHM6Ly9pbWFnZXMudW5zcGxhc2guY29tL3Bob3RvLTE0Nzc5NTk4NTg2MTctNjdmODVjZjRmMWRmP3c9ODAw"),
-    d("aHR0cHM6Ly9pbWFnZXMudW5zcGxhc2guY29tL3Bob3RvLTE1MTQ1NjUxMzEtZmNlMDgwMWU1Nzg1P3c9ODAw"),
-    d("aHR0cHM6Ly9pbWFnZXMudW5zcGxhc2guY29tL3Bob3RvLTE0ODY0MDYxNDY5MjYtYzYyN2E5MmFkMWFiP3c9ODAw"),
-    d("aHR0cHM6Ly9pbWFnZXMudW5zcGxhc2guY29tL3Bob3RvLTE1MTk1MDEwMjUyNjQtNjViYTE1YTgyMzkwP3c9ODAw"),
+    d("aHR0cHM6Ly9waWNzdW0ucGhvdG9zL3NlZWQvbXNrbmV3czEvODAwLzQ1MA=="),
+    d("aHR0cHM6Ly9waWNzdW0ucGhvdG9zL3NlZWQvbXNrbmV3czIvODAwLzQ1MA=="),
+    d("aHR0cHM6Ly9waWNzdW0ucGhvdG9zL3NlZWQvbXNrbmV3czMvODAwLzQ1MA=="),
+    d("aHR0cHM6Ly9waWNzdW0ucGhvdG9zL3NlZWQvbXNrbmV3czQvODAwLzQ1MA=="),
+    d("aHR0cHM6Ly9waWNzdW0ucGhvdG9zL3NlZWQvbXNrbmV3czUvODAwLzQ1MA=="),
+    d("aHR0cHM6Ly9waWNzdW0ucGhvdG9zL3NlZWQvbXNrbmV3czYvODAwLzQ1MA=="),
 ]
 def http_get(url: str) -> bytes:
     req = urllib.request.Request(url, headers=HEADERS)
     with urllib.request.urlopen(req, timeout=15) as resp:
         return resp.read()
+
+def resolve_final_url(url: str) -> str:
+    if "https://google.com" not in url:
+        return url
+    try:
+        req = urllib.request.Request(url, headers=HEADERS)
+        with urllib.request.urlopen(req, timeout=8) as resp:
+            final = resp.geturl()
+            if final and "https://google.com" not in final:
+                return final
+            html_body = resp.read().decode("utf-8", errors="ignore")
+            m = re.search(r'data-n-au=["\'](https?://[^"\']+)["\']', html_body)
+            if m:
+                return m.group(1)
+    except Exception:
+        pass
+    return url
 
 def http_post(url: str, payload: list, headers: dict) -> tuple:
     data = json.dumps(payload).encode("utf-8")
@@ -173,11 +190,12 @@ def fetch_rss(url: str, fallback_source: str, default_city: str = None, limit: i
             elif len(body) > 260:
                 body = body[:257].rsplit(" ", 1)[0] + "..."
 
+            direct_link = resolve_final_url(link)
             results.append({
                 "title": title,
                 "body": body,
                 "source_name": source_name,
-                "source_url": link,
+                "source_url": direct_link,
                 "image_url": extract_image(item, desc_raw),
                 "cities": detect_cities(f"{title} {body}", default_city),
             })
@@ -231,7 +249,7 @@ def main():
         for q in queries:
             encoded_q = urllib.parse.quote(q)
             gn_url = f"{gn_base}{encoded_q}&hl=ru&gl=RU&ceid=RU:ru"
-            all_raw.extend(fetch_rss(gn_url, "Новости города", default_city=city, limit=15))
+            all_raw.extend(fetch_rss(gn_url, "Новости города", default_city=city, limit=12))
 
     existing_rows = fetch_existing_supabase()
     existing_keys = {f"{r.get('location_id')}|{r.get('title')}" for r in existing_rows}
@@ -262,13 +280,13 @@ def main():
 
     combined = new_records + existing_rows
     for row in combined:
-        if not row.get("image_url"):
+        img = str(row.get("image_url") or "")
+        if not img or "unsplash.com" in img:
             row["image_url"] = random.choice(CITY_PHOTOS)
 
     with open("feed.json", "w", encoding="utf-8") as f:
         json.dump(combined[:600], f, ensure_ascii=False)
-    print(f"Сохранено в feed.json для 4G: {len(combined[:600])}")
+    print(f"Сохранено в feed.json: {len(combined[:600])}")
 
 if __name__ == "__main__":
     main()
-
