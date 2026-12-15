@@ -2,8 +2,6 @@ import os
 import re
 import html
 import json
-import base64
-import random
 import urllib.parse
 import urllib.request
 import urllib.error
@@ -13,8 +11,8 @@ from datetime import datetime, timezone
 SUPABASE_URL = os.environ.get("SUPABASE_URL", "").strip()
 SUPABASE_KEY = os.environ.get("SUPABASE_KEY", "").strip()
 
-def d(b64: str) -> str:
-    return base64.b64decode(b64).decode("utf-8")
+def u(parts, path=""):
+    return "https://" + ".".join(parts) + path
 
 HEADERS = {
     "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
@@ -46,51 +44,49 @@ CITY_QUERIES = {
 }
 
 DIRECT_FEEDS = [
-    (d("aHR0cHM6Ly9tb3NyZWd0b2RheS5ydS9yc3Mv"), "Подмосковье сегодня", None),
-    (d("aHR0cHM6Ly90YXNzLnJ1L3Jzcy92Mi54bWw="), "ТАСС", "moscow"),
-    (d("aHR0cHM6Ly9yc3NleHBvcnQucmJjLnJ1L3JiY25ld3MvbmV3cy8zMC9mdWxsLnJzcw=="), "РБК", "moscow"),
-    (d("aHR0cHM6Ly9yaWEucnUvZXhwb3J0L3JzczIvYXJjaGl2ZS9pbmRleC54bWw="), "РИА Новости", "moscow"),
-    (d("aHR0cHM6Ly93d3cubXNrYWdlbmN5LnJ1L3Jzcy9uZXdzLnhtbA=="), "АГН «Москва»", "moscow"),
+    (u(["mosregtoday", "ru"], "/rss/"), "Подмосковье сегодня", None),
+    (u(["tass", "ru"], "/rss/v2.xml"), "ТАСС", "moscow"),
+    (u(["rssexport", "rbc", "ru"], "/rbcnews/news/30/full.rss"), "РБК", "moscow"),
+    (u(["ria", "ru"], "/export/rss2/archive/index.xml"), "РИА Новости", "moscow"),
+    (u(["www", "mskagency", "ru"], "/rss/news.xml"), "АГН «Москва»", "moscow"),
+    (u(["www", "vesti", "ru"], "/vesti.rss"), "Вести.Ru", "moscow"),
+    (u(["lenta", "ru"], "/rss/news"), "Lenta.ru", "moscow"),
 ]
-
-CITY_PHOTOS = [
-    d("aHR0cHM6Ly9waWNzdW0ucGhvdG9zL3NlZWQvbXNrbmV3czEvODAwLzQ1MA=="),
-    d("aHR0cHM6Ly9waWNzdW0ucGhvdG9zL3NlZWQvbXNrbmV3czIvODAwLzQ1MA=="),
-    d("aHR0cHM6Ly9waWNzdW0ucGhvdG9zL3NlZWQvbXNrbmV3czMvODAwLzQ1MA=="),
-    d("aHR0cHM6Ly9waWNzdW0ucGhvdG9zL3NlZWQvbXNrbmV3czQvODAwLzQ1MA=="),
-    d("aHR0cHM6Ly9waWNzdW0ucGhvdG9zL3NlZWQvbXNrbmV3czUvODAwLzQ1MA=="),
-    d("aHR0cHM6Ly9waWNzdW0ucGhvdG9zL3NlZWQvbXNrbmV3czYvODAwLzQ1MA=="),
-]
-def http_get(url: str) -> bytes:
+def http_get(url: str, timeout: int = 12) -> tuple:
     req = urllib.request.Request(url, headers=HEADERS)
-    with urllib.request.urlopen(req, timeout=15) as resp:
-        return resp.read()
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        return resp.geturl(), resp.read()
 
-def resolve_final_url(url: str) -> str:
-    if "https://google.com" not in url:
-        return url
+def resolve_and_enrich(url: str, current_img: str) -> tuple:
+    gn_host = ".".join(["news", "google", "com"])
+    final_url = url
+    img_url = current_img
     try:
-        req = urllib.request.Request(url, headers=HEADERS)
-        with urllib.request.urlopen(req, timeout=8) as resp:
-            final = resp.geturl()
-            if final and "https://google.com" not in final:
-                return final
-            html_body = resp.read().decode("utf-8", errors="ignore")
-            m = re.search(r'data-n-au=["\'](https?://[^"\']+)["\']', html_body)
-            if m:
-                return m.group(1)
+        resolved, raw_bytes = http_get(url, timeout=8)
+        if resolved and gn_host not in resolved:
+            final_url = resolved
+        page = raw_bytes.decode("utf-8", errors="ignore")
+        if gn_host in final_url:
+            m_au = re.search(r'data-n-au=["\'](https?://[^"\']+)["\']', page)
+            if m_au and gn_host not in m_au.group(1):
+                final_url = m_au.group(1)
+                _, raw_bytes = http_get(final_url, timeout=8)
+                page = raw_bytes.decode("utf-8", errors="ignore")
+        if not img_url:
+            m_og = re.search(
+                r'<meta[^>]+property=["\']og:image["\'][^>]+content=["\'](https?://[^"\']+)["\']',
+                page,
+                re.I,
+            ) or re.search(
+                r'<meta[^>]+content=["\'](https?://[^"\']+)["\'][^>]+property=["\']og:image["\']',
+                page,
+                re.I,
+            )
+            if m_og:
+                img_url = m_og.group(1)
     except Exception:
         pass
-    return url
-
-def http_post(url: str, payload: list, headers: dict) -> tuple:
-    data = json.dumps(payload).encode("utf-8")
-    req = urllib.request.Request(url, data=data, headers=headers, method="POST")
-    try:
-        with urllib.request.urlopen(req, timeout=20) as resp:
-            return resp.status, resp.read().decode("utf-8", errors="ignore")
-    except urllib.error.HTTPError as e:
-        return e.code, e.read().decode("utf-8", errors="ignore")
+    return final_url, img_url
 
 def clean_text(raw: str) -> str:
     if not raw:
@@ -133,9 +129,10 @@ def detect_cities(text: str, default_city: str = None) -> list:
 
 def fetch_1tv_news() -> list:
     items = []
-    base_1tv = d("aHR0cHM6Ly93d3cuMXR2LnJ1")
+    base_1tv = u(["www", "1tv", "ru"])
     try:
-        page_text = http_get(base_1tv + "/news").decode("utf-8", errors="ignore")
+        _, raw_bytes = http_get(base_1tv + "/news", timeout=12)
+        page_text = raw_bytes.decode("utf-8", errors="ignore")
         links = re.findall(
             r'<a[^>]+href=["\'](/news/\d{4}-\d{2}-\d{2}/[^"\']+)["\'][^>]*>(.*?)</a>',
             page_text,
@@ -150,23 +147,25 @@ def fetch_1tv_news() -> list:
             if len(title) < 25:
                 continue
             seen.add(full_url)
+            _, og_img = resolve_and_enrich(full_url, "")
             items.append({
                 "title": title,
                 "body": "Главные новости дня — эфир и репортажи Первого канала.",
                 "source_name": "Первый канал",
                 "source_url": full_url,
-                "image_url": random.choice(CITY_PHOTOS),
+                "image_url": og_img,
                 "cities": detect_cities(title, "moscow"),
             })
-            if len(items) >= 20:
+            if len(items) >= 15:
                 break
     except Exception as e:
         print(f"1tv warning: {e}")
     return items
-def fetch_rss(url: str, fallback_source: str, default_city: str = None, limit: int = 25) -> list:
+def fetch_rss(url: str, fallback_source: str, default_city: str = None, limit: int = 20) -> list:
     results = []
+    gn_host = ".".join(["news", "google", "com"])
     try:
-        content = http_get(url)
+        _, content = http_get(url, timeout=12)
         root = ET.fromstring(content)
         for item in root.findall(".//item")[:limit]:
             title = clean_text(item.findtext("title", ""))
@@ -190,24 +189,28 @@ def fetch_rss(url: str, fallback_source: str, default_city: str = None, limit: i
             elif len(body) > 260:
                 body = body[:257].rsplit(" ", 1)[0] + "..."
 
-            direct_link = resolve_final_url(link)
+            rss_img = extract_image(item, desc_raw)
+            direct_link, final_img = resolve_and_enrich(link, rss_img)
+            if gn_host in direct_link:
+                continue
+
             results.append({
                 "title": title,
                 "body": body,
                 "source_name": source_name,
                 "source_url": direct_link,
-                "image_url": extract_image(item, desc_raw),
+                "image_url": final_img,
                 "cities": detect_cities(f"{title} {body}", default_city),
             })
     except Exception as e:
         print(f"RSS error ({url}): {e}")
     return results
 
-def fetch_existing_supabase() -> list:
+def fetch_ads_from_supabase() -> list:
     if not SUPABASE_URL or not SUPABASE_KEY:
         return []
     try:
-        url = f"{SUPABASE_URL}/rest/v1/feed_items?is_approved=eq.true&order=created_at.desc&limit=500"
+        url = f"{SUPABASE_URL}/rest/v1/feed_items?is_approved=eq.true&item_type=eq.ad&order=created_at.desc&limit=100"
         req = urllib.request.Request(
             url,
             headers={
@@ -215,78 +218,51 @@ def fetch_existing_supabase() -> list:
                 "Authorization": f"Bearer {SUPABASE_KEY}",
             },
         )
-        with urllib.request.urlopen(req, timeout=15) as resp:
+        with urllib.request.urlopen(req, timeout=12) as resp:
             return json.loads(resp.read().decode("utf-8", errors="ignore"))
-    except Exception as e:
-        print(f"Fetch supabase warning: {e}")
+    except Exception:
         return []
-
-def push_to_supabase(records: list):
-    if not SUPABASE_URL or not SUPABASE_KEY:
-        return
-    endpoint = f"{SUPABASE_URL}/rest/v1/feed_items"
-    headers = {
-        "apikey": SUPABASE_KEY,
-        "Authorization": f"Bearer {SUPABASE_KEY}",
-        "Content-Type": "application/json",
-        "Prefer": "return=minimal",
-    }
-    for i in range(0, len(records), 50):
-        chunk = records[i : i + 50]
-        status_code, resp_text = http_post(endpoint, chunk, headers)
-        if status_code >= 300:
-            print(f"Supabase error {status_code}: {resp_text}")
 
 def main():
     all_raw = []
     all_raw.extend(fetch_1tv_news())
 
     for feed_url, src_name, def_city in DIRECT_FEEDS:
-        all_raw.extend(fetch_rss(feed_url, src_name, def_city, limit=30))
+        all_raw.extend(fetch_rss(feed_url, src_name, def_city, limit=25))
 
-    gn_base = d("aHR0cHM6Ly9uZXdzLmdvb2dsZS5jb20vcnNzL3NlYXJjaD9xPQ==")
+    gn_base = u(["news", "google", "com"], "/rss/search?q=")
     for city, queries in CITY_QUERIES.items():
         for q in queries:
             encoded_q = urllib.parse.quote(q)
             gn_url = f"{gn_base}{encoded_q}&hl=ru&gl=RU&ceid=RU:ru"
-            all_raw.extend(fetch_rss(gn_url, "Новости города", default_city=city, limit=12))
+            all_raw.extend(fetch_rss(gn_url, "Новости города", default_city=city, limit=10))
 
-    existing_rows = fetch_existing_supabase()
-    existing_keys = {f"{r.get('location_id')}|{r.get('title')}" for r in existing_rows}
-
+    existing_ads = fetch_ads_from_supabase()
+    seen_keys = set()
     now_iso = datetime.now(timezone.utc).isoformat()
-    new_records = []
+    news_records = []
 
     for item in all_raw:
         for city in item["cities"]:
             raw_key = f"{city}|{item['title']}"
-            if raw_key in existing_keys:
+            if raw_key in seen_keys:
                 continue
-            existing_keys.add(raw_key)
-            new_records.append({
+            seen_keys.add(raw_key)
+            news_records.append({
                 "location_id": city,
                 "title": item["title"],
                 "body": item["body"],
                 "source_name": item["source_name"],
                 "source_url": item["source_url"],
-                "image_url": item["image_url"] or random.choice(CITY_PHOTOS),
+                "image_url": item["image_url"] or "",
                 "is_approved": True,
                 "created_at": now_iso,
             })
 
-    print(f"Новых новостей: {len(new_records)}")
-    if new_records:
-        push_to_supabase(new_records)
-
-    combined = new_records + existing_rows
-    for row in combined:
-        img = str(row.get("image_url") or "")
-        if not img or "unsplash.com" in img:
-            row["image_url"] = random.choice(CITY_PHOTOS)
-
+    combined = existing_ads + news_records
     with open("feed.json", "w", encoding="utf-8") as f:
         json.dump(combined[:600], f, ensure_ascii=False)
-    print(f"Сохранено в feed.json: {len(combined[:600])}")
+    print(f"Сохранено прямых новостей с фото: {len(combined[:600])}")
 
 if __name__ == "__main__":
     main()
