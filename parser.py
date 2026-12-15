@@ -226,7 +226,7 @@ def main():
     for city, queries in CITY_QUERIES.items():
         for q in queries:
             encoded_q = urllib.parse.quote(q)
-            gn_url = PROTO + "https://google.com" + encoded_q + "&hl=ru&gl=RU&ceid=RU:ru"
+            gn_url = "https://"+ "news." + "google.com" + "/rss/search?q=" + encoded_q + "&hl=ru&gl=RU&ceid=RU:ru"
             all_raw.extend(fetch_rss(gn_url, "Новости города", default_city=city, limit=15))
 
     now_iso = datetime.now(timezone.utc).isoformat()
@@ -240,7 +240,7 @@ def main():
                 continue
             existing_keys.add(raw_key)
             records.append({
-                "type": "news",
+            
                 "location_id": city,
                 "title": item["title"],
                 "body": item["body"],
