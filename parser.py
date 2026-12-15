@@ -18,41 +18,37 @@ HEADERS = {
 }
 
 CITIES = {
-    "Москва (Весь город)": ["москв", "собянин", "столиц", "мцд", "метро"],
-    "Одинцово и округ": ["одинцов", "звенигород", "голицын", "кубинк", "барвих", "рублев", "можайск"],
-    "Люберцы": ["люберц", "котельник", "дзержинск", "лыткарин", "малаховк", "томила"],
-    "Балашиха": ["балаших", "железнодорожн", "реутов", "салтыковк", "кучин"],
-    "Химки": ["химк", "сходн", "шереметьев", "куркин"],
-    "Красногорск": ["красногорск", "нахабин", "павшинск", "опалих", "путилков"],
-    "Подольск": ["подольск", "климовск", "щербинк", "домодедов"],
-    "Мытищи": ["мытищ", "пироговск", "медведков"],
-    "Королёв": ["королев", "королёв", "юбилейн", "болшев", "щелков", "щёлков"],
+    "moscow": ["москв", "собянин", "столиц", "мцд", "метро"],
+    "odintsovo": ["одинцов", "звенигород", "голицын", "кубинк", "барвих", "рублев", "вязем"],
+    "lyubertsy": ["люберц", "котельник", "дзержинск", "лыткарин", "малаховк", "томила"],
+    "balashikha": ["балаших", "железнодорожн", "реутов", "салтыковк", "кучин"],
+    "khimki": ["химк", "сходн", "шереметьев", "куркин"],
+    "krasnogorsk": ["красногорск", "нахабин", "павшинск", "опалих", "путилков"],
+    "podolsk": ["подольск", "климовск", "щербинк", "домодедов"],
+    "mytishchi": ["мытищ", "пироговск", "медведков"],
+    "korolev": ["королев", "королёв", "юбилейн", "болшев", "щелков", "щёлков"],
 }
 
 CITY_QUERIES = {
-    "Москва (Весь город)": ["Москва новости сегодня", "Москва транспорт Собянин новости"],
-    "Одинцово и округ": ["Одинцово новости сегодня", "Одинцовский округ Звенигород Голицыно новости"],
-    "Люберцы": ["Люберцы новости сегодня", "городской округ Люберцы Котельники новости"],
-    "Балашиха": ["Балашиха новости сегодня", "Балашиха Железнодорожный новости"],
-    "Химки": ["Химки новости сегодня", "городской округ Химки новости"],
-    "Красногорск": ["Красногорск новости сегодня", "Красногорск Нахабино новости"],
-    "Подольск": ["Подольск новости сегодня", "городской округ Подольск Климовск новости"],
-    "Мытищи": ["Мытищи новости сегодня", "городской округ Мытищи новости"],
-    "Королёв": ["Королёв новости сегодня", "Королев Подмосковье новости"],
+    "moscow": ["Москва новости сегодня", "Москва транспорт Собянин новости"],
+    "odintsovo": ["Одинцово новости сегодня", "Одинцовский округ Звенигород Голицыно новости"],
+    "lyubertsy": ["Люберцы новости сегодня", "городской округ Люберцы Котельники новости"],
+    "balashikha": ["Балашиха новости сегодня", "Балашиха Железнодорожный новости"],
+    "khimki": ["Химки новости сегодня", "городской округ Химки новости"],
+    "krasnogorsk": ["Красногорск новости сегодня", "Красногорск Нахабино новости"],
+    "podolsk": ["Подольск новости сегодня", "городской округ Подольск Климовск новости"],
+    "mytishchi": ["Мытищи новости сегодня", "городской округ Мытищи новости"],
+    "korolev": ["Королёв новости сегодня", "Королев Подмосковье новости"],
 }
 
 DIRECT_FEEDS = [
-    ("https://" + "riamo.ru/rss/news.xml", "РИАМО", None),
-    ("https://" + "www.mskagency.ru/rss/news.xml", "АГН «Москва»", "Москва (Весь город)"),
     ("https://" + "mosregtoday.ru/rss/", "Подмосковье сегодня", None),
-    ("https://" + "tass.ru/rss/v2.xml", "ТАСС", "Москва (Весь город)"),
-    ("https://" + "rssexport.rbc.ru/rbcnews/news/30/full.rss", "РБК", "Москва (Весь город)"),
-    ("https://" + "ria.ru/export/rss2/archive/index.xml", "РИА Новости", "Москва (Весь город)"),
+    ("https://" + "tass.ru/rss/v2.xml", "ТАСС", "moscow"),
+    ("https://" + "rssexport.rbc.ru/rbcnews/news/30/full.rss", "РБК", "moscow"),
+    ("https://" + "ria.ru/export/rss2/archive/index.xml", "РИА Новости", "moscow"),
 ]
 
-
-DEFAULT_IMG = "https://" + "unsplash.com"
-
+DEFAULT_IMG = "https://" + "https://unsplash.com"
 def http_get(url: str) -> bytes:
     req = urllib.request.Request(url, headers=HEADERS)
     with urllib.request.urlopen(req, timeout=15) as resp:
@@ -98,7 +94,7 @@ def detect_cities(text: str, default_city: str = None) -> list:
     low = text.lower()
     matched = []
     for city, keywords in CITIES.items():
-        if city == "Москва (Весь город)":
+        if city == "moscow":
             continue
         if any(kw in low for kw in keywords):
             matched.append(city)
@@ -107,13 +103,12 @@ def detect_cities(text: str, default_city: str = None) -> list:
         return matched
     if default_city:
         return [default_city]
-    return ["Москва (Весь город)"]
+    return ["moscow"]
 
 def fetch_1tv_news() -> list:
     items = []
     try:
         page_text = http_get("https://" + "www.1tv.ru/news").decode("utf-8", errors="ignore")
-
         links = re.findall(
             r'<a[^>]+href=["\'](/news/\d{4}-\d{2}-\d{2}/[^"\']+)["\'][^>]*>(.*?)</a>',
             page_text,
@@ -121,7 +116,7 @@ def fetch_1tv_news() -> list:
         )
         seen = set()
         for path, inner in links:
-            full_url = "https://1tv.ru" + path
+            full_url = "https://" + "www.1tv.ru" + path
             if full_url in seen:
                 continue
             title = clean_text(inner)
@@ -134,7 +129,7 @@ def fetch_1tv_news() -> list:
                 "source_name": "Первый канал",
                 "source_url": full_url,
                 "image_url": DEFAULT_IMG,
-                "cities": detect_cities(title, "Москва (Весь город)"),
+                "cities": detect_cities(title, "moscow"),
             })
             if len(items) >= 20:
                 break
@@ -212,8 +207,7 @@ def main():
     for city, queries in CITY_QUERIES.items():
         for q in queries:
             encoded_q = urllib.parse.quote(q)
-            gn_url = "https://" + "news.google.com/rss/search?q=" + encoded_q + "&hl=ru&gl=RU&ceid=RU:ru"
-
+            gn_url = "https://" + "https://google.com" + encoded_q + "&hl=ru&gl=RU&ceid=RU:ru"
             all_raw.extend(fetch_rss(gn_url, "Новости города", default_city=city, limit=15))
 
     now_iso = datetime.now(timezone.utc).isoformat()
@@ -230,8 +224,7 @@ def main():
             records.append({
                 "external_id": ext_id,
                 "type": "news",
-                "district": city,
-
+                "location_id": city,
                 "title": item["title"],
                 "body": item["body"],
                 "source_name": item["source_name"],
