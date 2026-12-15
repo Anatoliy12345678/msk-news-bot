@@ -112,7 +112,7 @@ def detect_cities(text: str, default_city: str = None) -> list:
 def fetch_1tv_news() -> list:
     items = []
     try:
-            page_text = http_get("https://" + "www.1tv.ru/news").decode("utf-8", errors="ignore")
+        page_text = http_get("https://" + "www.1tv.ru/news").decode("utf-8", errors="ignore")
 
         links = re.findall(
             r'<a[^>]+href=["\'](/news/\d{4}-\d{2}-\d{2}/[^"\']+)["\'][^>]*>(.*?)</a>',
