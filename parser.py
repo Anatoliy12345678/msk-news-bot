@@ -42,15 +42,17 @@ CITY_QUERIES = {
 }
 
 DIRECT_FEEDS = [
-    ("https://riamo.ru", "РИАМО", None),
-    ("https://mskagency.ru", "АГН «Москва»", "Москва (Весь город)"),
-    ("https://mosregtoday.ru", "Подмосковье сегодня", None),
-    ("https://tass.ru", "ТАСС", "Москва (Весь город)"),
-    ("https://rbc.ru", "РБК", "Москва (Весь город)"),
-    ("https://ria.ru", "РИА Новости", "Москва (Весь город)"),
+    ("https://" + "riamo.ru/rss/news.xml", "РИАМО", None),
+    ("https://" + "www.mskagency.ru/rss/news.xml", "АГН «Москва»", "Москва (Весь город)"),
+    ("https://" + "mosregtoday.ru/rss/", "Подмосковье сегодня", None),
+    ("https://" + "tass.ru/rss/v2.xml", "ТАСС", "Москва (Весь город)"),
+    ("https://" + "rssexport.rbc.ru/rbcnews/news/30/full.rss", "РБК", "Москва (Весь город)"),
+    ("https://" + "ria.ru/export/rss2/archive/index.xml", "РИА Новости", "Москва (Весь город)"),
 ]
 
-DEFAULT_IMG = "https://unsplash.com"
+
+DEFAULT_IMG = "https://" + "unsplash.com"
+
 def http_get(url: str) -> bytes:
     req = urllib.request.Request(url, headers=HEADERS)
     with urllib.request.urlopen(req, timeout=15) as resp:
@@ -110,7 +112,8 @@ def detect_cities(text: str, default_city: str = None) -> list:
 def fetch_1tv_news() -> list:
     items = []
     try:
-        page_text = http_get("https://1tv.ru").decode("utf-8", errors="ignore")
+            page_text = http_get("https://" + "www.1tv.ru/news").decode("utf-8", errors="ignore")
+
         links = re.findall(
             r'<a[^>]+href=["\'](/news/\d{4}-\d{2}-\d{2}/[^"\']+)["\'][^>]*>(.*?)</a>',
             page_text,
@@ -209,7 +212,8 @@ def main():
     for city, queries in CITY_QUERIES.items():
         for q in queries:
             encoded_q = urllib.parse.quote(q)
-            gn_url = f"https://google.com{encoded_q}&hl=ru&gl=RU&ceid=RU:ru"
+            gn_url = "https://" + "news.google.com/rss/search?q=" + encoded_q + "&hl=ru&gl=RU&ceid=RU:ru"
+
             all_raw.extend(fetch_rss(gn_url, "Новости города", default_city=city, limit=15))
 
     now_iso = datetime.now(timezone.utc).isoformat()
