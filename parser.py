@@ -21,72 +21,65 @@ HEADERS = {
 
 CITIES = {
     "moscow": ["москв", "собянин", "столиц", "мцд", "метро"],
-    "odintsovo": ["одинцов", "звенигород", "голицын", "кубинк", "барвих", "рублев", "вязем"],
-    "lyubertsy": ["люберц", "котельник", "дзержинск", "лыткарин", "малаховк", "томила"],
-    "balashikha": ["балаших", "железнодорожн", "реутов", "салтыковк", "кучин"],
-    "khimki": ["химк", "сходн", "шереметьев", "куркин"],
-    "krasnogorsk": ["красногорск", "нахабин", "павшинск", "опалих", "путилков"],
-    "podolsk": ["подольск", "климовск", "щербинк", "домодедов"],
-    "mytishchi": ["мытищ", "пироговск", "медведков"],
-    "korolev": ["королев", "королёв", "юбилейн", "болшев", "щелков", "щёлков"],
+    "odintsovo": ["одинцов", "звенигород", "голицын", "кубинк", "барвих", "рублев", "вязем", "жаворонк", "лесной городок"],
+    "lyubertsy": ["люберц", "котельник", "дзержинск", "лыткарин", "малаховк", "томила", "октябрьск", "красков"],
+    "balashikha": ["балаших", "железнодорожн", "реутов", "салтыковк", "кучин", "заря"],
+    "khimki": ["химк", "сходн", "шереметьев", "куркин", "подрезков", "фирсановк"],
+    "krasnogorsk": ["красногорск", "нахабин", "павшинск", "опалих", "путилков", "архангельск"],
+    "podolsk": ["подольск", "климовск", "щербинк", "домодедов", "львовск", "дубровиц"],
+    "mytishchi": ["мытищ", "пироговск", "медведков", "перловк", "тайнинск"],
+    "korolev": ["королев", "королёв", "юбилейн", "болшев", "щелков", "щёлков", "фрязин"],
 }
 
-CITY_QUERIES = {
-    "moscow": ["Москва новости сегодня", "Москва транспорт Собянин новости"],
-    "odintsovo": ["Одинцово новости сегодня", "Одинцовский округ Звенигород Голицыно новости"],
-    "lyubertsy": ["Люберцы новости сегодня", "городской округ Люберцы Котельники новости"],
-    "balashikha": ["Балашиха новости сегодня", "Балашиха Железнодорожный новости"],
-    "khimki": ["Химки новости сегодня", "городской округ Химки новости"],
-    "krasnogorsk": ["Красногорск новости сегодня", "Красногорск Нахабино новости"],
-    "podolsk": ["Подольск новости сегодня", "городской округ Подольск Климовск новости"],
-    "mytishchi": ["Мытищи новости сегодня", "городской округ Мытищи новости"],
-    "korolev": ["Королёв новости сегодня", "Королев Подмосковье новости"],
+CITY_NAMES_RU = {
+    "moscow": "Москва",
+    "odintsovo": "Одинцово",
+    "lyubertsy": "Люберцы",
+    "balashikha": "Балашиха",
+    "khimki": "Химки",
+    "krasnogorsk": "Красногорск",
+    "podolsk": "Подольск",
+    "mytishchi": "Мытищи",
+    "korolev": "Королёв",
 }
 
 DIRECT_FEEDS = [
     (u(["mosregtoday", "ru"], "/rss/"), "Подмосковье сегодня", None),
+    (u(["riamo", "ru"], "/rss/"), "РИАМО", None),
+    (u(["regions", "ru"], "/rss"), "Regions.ru", None),
+    (u(["msk1", "ru"], "/rss-feeds/rss.xml"), "MSK1.RU", "moscow"),
+    (u(["www", "m24", "ru"], "/rss.xml"), "Москва 24", "moscow"),
     (u(["tass", "ru"], "/rss/v2.xml"), "ТАСС", "moscow"),
     (u(["rssexport", "rbc", "ru"], "/rbcnews/news/30/full.rss"), "РБК", "moscow"),
     (u(["ria", "ru"], "/export/rss2/archive/index.xml"), "РИА Новости", "moscow"),
     (u(["www", "mskagency", "ru"], "/rss/news.xml"), "АГН «Москва»", "moscow"),
     (u(["www", "vesti", "ru"], "/vesti.rss"), "Вести.Ru", "moscow"),
-    (u(["lenta", "ru"], "/rss/news"), "Lenta.ru", "moscow"),
 ]
 def http_get(url: str, timeout: int = 12) -> tuple:
     req = urllib.request.Request(url, headers=HEADERS)
     with urllib.request.urlopen(req, timeout=timeout) as resp:
         return resp.geturl(), resp.read()
 
-def resolve_and_enrich(url: str, current_img: str) -> tuple:
-    gn_host = ".".join(["news", "google", "com"])
-    final_url = url
-    img_url = current_img
+def fetch_og_image(url: str, current_img: str) -> str:
+    if current_img and current_img.startswith("http"):
+        return current_img
     try:
-        resolved, raw_bytes = http_get(url, timeout=8)
-        if resolved and gn_host not in resolved:
-            final_url = resolved
+        _, raw_bytes = http_get(url, timeout=6)
         page = raw_bytes.decode("utf-8", errors="ignore")
-        if gn_host in final_url:
-            m_au = re.search(r'data-n-au=["\'](https?://[^"\']+)["\']', page)
-            if m_au and gn_host not in m_au.group(1):
-                final_url = m_au.group(1)
-                _, raw_bytes = http_get(final_url, timeout=8)
-                page = raw_bytes.decode("utf-8", errors="ignore")
-        if not img_url:
-            m_og = re.search(
-                r'<meta[^>]+property=["\']og:image["\'][^>]+content=["\'](https?://[^"\']+)["\']',
-                page,
-                re.I,
-            ) or re.search(
-                r'<meta[^>]+content=["\'](https?://[^"\']+)["\'][^>]+property=["\']og:image["\']',
-                page,
-                re.I,
-            )
-            if m_og:
-                img_url = m_og.group(1)
+        m_og = re.search(
+            r'<meta[^>]+property=["\']og:image["\'][^>]+content=["\'](https?://[^"\']+)["\']',
+            page,
+            re.I,
+        ) or re.search(
+            r'<meta[^>]+content=["\'](https?://[^"\']+)["\'][^>]+property=["\']og:image["\']',
+            page,
+            re.I,
+        )
+        if m_og:
+            return m_og.group(1)
     except Exception:
         pass
-    return final_url, img_url
+    return ""
 
 def clean_text(raw: str) -> str:
     if not raw:
@@ -127,6 +120,40 @@ def detect_cities(text: str, default_city: str = None) -> list:
         return [default_city]
     return ["moscow"]
 
+def fetch_rambler_city(city_id: str, city_ru: str) -> list:
+    results = []
+    base_r = u(["news", "rambler", "ru"])
+    q = urllib.parse.quote(city_ru)
+    try:
+        _, raw_bytes = http_get(f"{base_r}/search/?query={q}", timeout=10)
+        page = raw_bytes.decode("utf-8", errors="ignore")
+        links = re.findall(
+            r'<a[^>]+href=["\'](https://news\.rambler\.ru/[^"\']+/\d+-[^"\']+)["\'][^>]*>(.*?)</a>',
+            page,
+            re.S | re.I,
+        )
+        seen = set()
+        for link, inner in links:
+            if link in seen:
+                continue
+            title = clean_text(inner)
+            if len(title) < 25 or city_ru.lower()[:5] not in title.lower():
+                continue
+            seen.add(link)
+            img = fetch_og_image(link, "")
+            results.append({
+                "title": title,
+                "body": f"Актуальные события и новости города {city_ru}.",
+                "source_name": "Рамблер/новости",
+                "source_url": link,
+                "image_url": img,
+                "cities": [city_id],
+            })
+            if len(results) >= 12:
+                break
+    except Exception as e:
+        print(f"Rambler ({city_ru}) warning: {e}")
+    return results
 def fetch_1tv_news() -> list:
     items = []
     base_1tv = u(["www", "1tv", "ru"])
@@ -147,7 +174,7 @@ def fetch_1tv_news() -> list:
             if len(title) < 25:
                 continue
             seen.add(full_url)
-            _, og_img = resolve_and_enrich(full_url, "")
+            og_img = fetch_og_image(full_url, "")
             items.append({
                 "title": title,
                 "body": "Главные новости дня — эфир и репортажи Первого канала.",
@@ -161,9 +188,9 @@ def fetch_1tv_news() -> list:
     except Exception as e:
         print(f"1tv warning: {e}")
     return items
-def fetch_rss(url: str, fallback_source: str, default_city: str = None, limit: int = 20) -> list:
+
+def fetch_rss(url: str, fallback_source: str, default_city: str = None, limit: int = 40) -> list:
     results = []
-    gn_host = ".".join(["news", "google", "com"])
     try:
         _, content = http_get(url, timeout=12)
         root = ET.fromstring(content)
@@ -175,12 +202,6 @@ def fetch_rss(url: str, fallback_source: str, default_city: str = None, limit: i
             source_el = item.find("source")
             source_name = clean_text(source_el.text) if (source_el is not None and source_el.text) else fallback_source
 
-            if " - " in title and fallback_source == "Новости города":
-                parts = title.rsplit(" - ", 1)
-                title = parts[0].strip()
-                if len(parts[1].strip()) < 35:
-                    source_name = parts[1].strip()
-
             if len(title) < 15 or not link:
                 continue
 
@@ -189,18 +210,18 @@ def fetch_rss(url: str, fallback_source: str, default_city: str = None, limit: i
             elif len(body) > 260:
                 body = body[:257].rsplit(" ", 1)[0] + "..."
 
+            cities = detect_cities(f"{title} {body}", default_city)
             rss_img = extract_image(item, desc_raw)
-            direct_link, final_img = resolve_and_enrich(link, rss_img)
-            if gn_host in direct_link:
-                continue
+            if not rss_img and cities != ["moscow"]:
+                rss_img = fetch_og_image(link, "")
 
             results.append({
                 "title": title,
                 "body": body,
                 "source_name": source_name,
-                "source_url": direct_link,
-                "image_url": final_img,
-                "cities": detect_cities(f"{title} {body}", default_city),
+                "source_url": link,
+                "image_url": rss_img,
+                "cities": cities,
             })
     except Exception as e:
         print(f"RSS error ({url}): {e}")
@@ -228,14 +249,12 @@ def main():
     all_raw.extend(fetch_1tv_news())
 
     for feed_url, src_name, def_city in DIRECT_FEEDS:
-        all_raw.extend(fetch_rss(feed_url, src_name, def_city, limit=25))
+        all_raw.extend(fetch_rss(feed_url, src_name, def_city, limit=50))
 
-    gn_base = u(["news", "google", "com"], "/rss/search?q=")
-    for city, queries in CITY_QUERIES.items():
-        for q in queries:
-            encoded_q = urllib.parse.quote(q)
-            gn_url = f"{gn_base}{encoded_q}&hl=ru&gl=RU&ceid=RU:ru"
-            all_raw.extend(fetch_rss(gn_url, "Новости города", default_city=city, limit=10))
+    for city_id, city_ru in CITY_NAMES_RU.items():
+        if city_id == "moscow":
+            continue
+        all_raw.extend(fetch_rambler_city(city_id, city_ru))
 
     existing_ads = fetch_ads_from_supabase()
     seen_keys = set()
@@ -261,8 +280,8 @@ def main():
 
     combined = existing_ads + news_records
     with open("feed.json", "w", encoding="utf-8") as f:
-        json.dump(combined[:600], f, ensure_ascii=False)
-    print(f"Сохранено прямых новостей с фото: {len(combined[:600])}")
+        json.dump(combined[:700], f, ensure_ascii=False)
+    print(f"Сохранено уникальных новостей по городам: {len(combined[:700])}")
 
 if __name__ == "__main__":
     main()
