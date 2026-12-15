@@ -124,6 +124,7 @@ def fetch_mosreg_city_search(city_id: str, city_ru: str) -> list:
     results = []
     base = u(["mosregtoday", "ru"])
     q = urllib.parse.quote(city_ru)
+    stem = city_ru.lower()[:5]
     try:
         _, raw_bytes = http_get(f"{base}/search/?q={q}", timeout=10)
         page = raw_bytes.decode("utf-8", errors="ignore")
@@ -138,7 +139,7 @@ def fetch_mosreg_city_search(city_id: str, city_ru: str) -> list:
             if full_url in seen:
                 continue
             title = clean_text(inner)
-            if len(title) < 25:
+            if len(title) < 25 or stem not in title.lower():
                 continue
             seen.add(full_url)
             img = fetch_og_image(full_url, "")
@@ -150,7 +151,7 @@ def fetch_mosreg_city_search(city_id: str, city_ru: str) -> list:
                 "image_url": img,
                 "cities": [city_id],
             })
-            if len(results) >= 18:
+            if len(results) >= 15:
                 break
     except Exception as e:
         print(f"Mosreg ({city_id}) warning: {e}")
@@ -159,12 +160,12 @@ def fetch_mosreg_city_search(city_id: str, city_ru: str) -> list:
 def fetch_regions_city_search(city_id: str, city_ru: str) -> list:
     results = []
     base = u(["regions", "ru"])
-    q = urllib.parse.quote(city_ru)
+    slug = "mytischi" if city_id == "mytishchi" else city_id
     try:
-        _, raw_bytes = http_get(f"{base}/search?query={q}", timeout=10)
+        _, raw_bytes = http_get(f"{base}/{slug}", timeout=10)
         page = raw_bytes.decode("utf-8", errors="ignore")
         links = re.findall(
-            r'<a[^>]+href=["\'](/[^"\']+/news/[^"\']+)["\'][^>]*>(.*?)</a>',
+            r'<a[^>]+href=["\'](/[^"\']+/(?:novosti|zhkh|transport|obschestvo|proisshestviya|stroitelstvo|zdravoohranenie|sport|kriminal|bls)/[^"\']+)["\'][^>]*>(.*?)</a>',
             page,
             re.S | re.I,
         )
@@ -186,11 +187,12 @@ def fetch_regions_city_search(city_id: str, city_ru: str) -> list:
                 "image_url": img,
                 "cities": [city_id],
             })
-            if len(results) >= 15:
+            if len(results) >= 20:
                 break
     except Exception as e:
         print(f"Regions ({city_id}) warning: {e}")
     return results
+
 def fetch_1tv_news() -> list:
     items = []
     base_1tv = u(["www", "1tv", "ru"])
