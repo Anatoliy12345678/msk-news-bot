@@ -1,120 +1,235 @@
 import os
 import re
-import urllib.request
+import html
+import hashlib
+import urllib.parse
 import xml.etree.ElementTree as ET
-import json
+from datetime import datetime, timezone
+import requests
 
-SUPABASE_URL = os.environ["SUPABASE_URL"]
-SUPABASE_KEY = os.environ["SUPABASE_KEY"]
+SUPABASE_URL = os.environ.get("SUPABASE_URL", "").strip()
+SUPABASE_KEY = os.environ.get("SUPABASE_KEY", "").strip()
 
 HEADERS = {
-    "apikey": SUPABASE_KEY,
-    "Content-Type": "application/json",
-    "Prefer": "return=minimal",
+    "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+    "Accept-Language": "ru-RU,ru;q=0.9",
 }
 
-CITY_KEYWORDS = {
-    "odintsovo": ["одинцов", "голицын", "вязём", "вязем", "звенигород", "кубинк", "барвих"],
-    "lyubertsy": ["люберц", "люберец", "котельник", "дзержинск", "лыткарин", "малаховк"],
-    "balashikha": ["балаших", "железнодорожн", "реутов", "салтыковк"],
-    "khimki": ["химк", "сходн", "шереметьев"],
-    "krasnogorsk": ["красногорск", "нахабин", "павшинск"],
-    "podolsk": ["подольск", "климовск", "щербинк"],
-    "mytishchi": ["мытищ", "пироговск"],
-    "korolev": ["королёв", "королев", "юбилейн"],
+CITIES = {
+    "Москва (Весь город)": ["москв", "собянин", "столиц", "мцд", "метро"],
+    "Одинцово и округ": ["одинцов", "звенигород", "голицын", "кубинк", "барвих", "рублев", "можайск"],
+    "Люберцы": ["люберц", "котельник", "дзержинск", "лыткарин", "малаховк", "томила"],
+    "Балашиха": ["балаших", "железнодорожн", "реутов", "салтыковк", "кучин"],
+    "Химки": ["химк", "сходн", "шереметьев", "куркин"],
+    "Красногорск": ["красногорск", "нахабин", "павшинск", "опалих", "путилков"],
+    "Подольск": ["подольск", "климовск", "щербинк", "домодедов"],
+    "Мытищи": ["мытищ", "пироговск", "медведков"],
+    "Королёв": ["королев", "королёв", "юбилейн", "болшев", "щелков", "щёлков"],
 }
 
-SOURCES = [
-    ("https://riamo.ru" + "/rss/", "РИАМО"),
-    ("https://moslenta.ru" + "/exports/rss", "Мослента"),
-    ("https://m24.ru" + "/rss.xml", "Москва 24"),
-    ("https://lenta.ru" + "/rss/news", "Лента.ру"),
+CITY_QUERIES = {
+    "Москва (Весь город)": ["Москва новости сегодня", "Москва транспорт Собянин новости"],
+    "Одинцово и округ": ["Одинцово новости сегодня", "Одинцовский округ Звенигород Голицыно новости"],
+    "Люберцы": ["Люберцы новости сегодня", "городской округ Люберцы Котельники новости"],
+    "Балашиха": ["Балашиха новости сегодня", "Балашиха Железнодорожный новости"],
+    "Химки": ["Химки новости сегодня", "городской округ Химки новости"],
+    "Красногорск": ["Красногорск новости сегодня", "Красногорск Нахабино новости"],
+    "Подольск": ["Подольск новости сегодня", "городской округ Подольск Климовск новости"],
+    "Мытищи": ["Мытищи новости сегодня", "городской округ Мытищи новости"],
+    "Королёв": ["Королёв новости сегодня", "Королев Подмосковье новости"],
+}
+
+DIRECT_FEEDS = [
+    ("https://riamo.ru", "РИАМО", None),
+    ("https://mskagency.ru", "АГН «Москва»", "Москва (Весь город)"),
+    ("https://mosregtoday.ru", "Подмосковье сегодня", None),
+    ("https://tass.ru", "ТАСС", "Москва (Весь город)"),
+    ("https://rbc.ru", "РБК", "Москва (Весь город)"),
+    ("https://ria.ru", "РИА Новости", "Москва (Весь город)"),
 ]
 
-def clean_html(raw):
+DEFAULT_IMG = "https://unsplash.com"
+def clean_text(raw: str) -> str:
     if not raw:
         return ""
-    text = re.sub(r"<.*?>", "", raw)
-    return " ".join(text.split())[:600]
-def extract_image(item, raw_desc):
-    enc = item.find("enclosure")
-    if enc is not None and enc.attrib.get("url"):
-        return enc.attrib["url"]
-    for elem in item.iter():
-        tag = elem.tag.lower()
-        if ("content" in tag or "thumbnail" in tag) and elem.attrib.get("url"):
-            u = elem.attrib["url"]
-            if any(ext in u.lower() for ext in [".jpg", ".jpeg", ".png", ".webp"]):
-                return u
-    m = re.search(r'<img[^>]+src=["\']([^"\']+)["\']', raw_desc or "", re.I)
-    if m:
-        return m.group(1)
+    text = html.unescape(raw)
+    text = re.sub(r"<[^>]+>", " ", text)
+    return re.sub(r"\s+", " ", text).strip()
+
+
+def extract_image(item, description_raw: str) -> str:
+    enclosure = item.find("enclosure")
+    if enclosure is not None:
+        url = enclosure.attrib.get("url", "")
+        if url.startswith("http"):
+            return url
+
+    for child in item:
+        tag = child.tag.lower()
+        if "content" in tag or "thumbnail" in tag:
+            url = child.attrib.get("url", "")
+            if url.startswith("http"):
+                return url
+
+    if description_raw:
+        m = re.search(r'<img[^>]+src=["\'](https?://[^"\']+)["\']', description_raw, re.I)
+        if m:
+            return m.group(1)
     return ""
 
-def detect_city(title, desc):
-    full = f"{title} {desc}".lower()
-    for city_id, words in CITY_KEYWORDS.items():
-        if any(w in full for w in words):
-            return city_id
-    return "moscow"
 
-def get_existing_urls():
-    req = urllib.request.Request(
-        f"{SUPABASE_URL}/rest/v1/feed_items?select=source_url&item_type=eq.news&order=id.desc&limit=500",
-        headers={"apikey": SUPABASE_KEY},
-    )
+def detect_cities(text: str, default_city: str = None) -> list:
+    low = text.lower()
+    matched = []
+    for city, keywords in CITIES.items():
+        if city == "Москва (Весь город)":
+            continue
+        if any(kw in low for kw in keywords):
+            matched.append(city)
+
+    if matched:
+        return matched
+    if default_city:
+        return [default_city]
+    return ["Москва (Весь город)"]
+
+
+def fetch_1tv_news() -> list:
+    items = []
     try:
-        with urllib.request.urlopen(req, timeout=15) as resp:
-            data = json.loads(resp.read().decode("utf-8"))
-            return {item["source_url"] for item in data if item.get("source_url")}
-    except Exception:
-        return set()
+        resp = requests.get("https://1tv.ru", headers=HEADERS, timeout=15)
+        resp.raise_for_status()
+        links = re.findall(
+            r'<a[^>]+href=["\'](/news/\d{4}-\d{2}-\d{2}/[^"\']+)["\'][^>]*>(.*?)</a>',
+            resp.text,
+            re.S | re.I,
+        )
+        seen = set()
+        for path, inner in links:
+            full_url = "https://1tv.ru" + path
+            if full_url in seen:
+                continue
+            title = clean_text(inner)
+            if len(title) < 25:
+                continue
+            seen.add(full_url)
+            items.append({
+                "title": title,
+                "body": "Главные новости дня — эфир и репортажи Первого канала.",
+                "source_name": "Первый канал",
+                "source_url": full_url,
+                "image_url": DEFAULT_IMG,
+                "cities": detect_cities(title, "Москва (Весь город)"),
+            })
+            if len(items) >= 20:
+                break
+    except Exception as e:
+        print(f"1tv warning: {e}")
+    return items
+def fetch_rss(url: str, fallback_source: str, default_city: str = None, limit: int = 25) -> list:
+    results = []
+    try:
+        resp = requests.get(url, headers=HEADERS, timeout=15)
+        resp.raise_for_status()
+        root = ET.fromstring(resp.content)
+        for item in root.findall(".//item")[:limit]:
+            title = clean_text(item.findtext("title", ""))
+            desc_raw = item.findtext("description", "")
+            body = clean_text(desc_raw)
+            link = clean_text(item.findtext("link", ""))
+            source_el = item.find("source")
+            source_name = clean_text(source_el.text) if (source_el is not None and source_el.text) else fallback_source
 
-def insert_news(items):
-    if not items:
-        return
-    req = urllib.request.Request(
-        f"{SUPABASE_URL}/rest/v1/feed_items",
-        data=json.dumps(items).encode("utf-8"),
-        method="POST",
-        headers=HEADERS,
-    )
-    with urllib.request.urlopen(req, timeout=20) as resp:
-        print(f"Добавлено новостей с фото: {len(items)}, статус: {resp.status}")
+            if " - " in title and fallback_source == "Новости города":
+                parts = title.rsplit(" - ", 1)
+                title = parts[0].strip()
+                if len(parts[1].strip()) < 35:
+                    source_name = parts[1].strip()
 
-def fetch_all(existing_urls):
-    new_items = []
-    for url, source_name in SOURCES:
-        try:
-            req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
-            with urllib.request.urlopen(req, timeout=15) as resp:
-                xml_data = resp.read()
-            root = ET.fromstring(xml_data)
-            for item in root.findall(".//item")[:20]:
-                title = clean_html(item.findtext("title"))
-                link = (item.findtext("link") or "").strip()
-                raw_desc = item.findtext("description") or ""
-                desc = clean_html(raw_desc)
-                img = extract_image(item, raw_desc)
-                if title and link and link not in existing_urls:
-                    existing_urls.add(link)
-                    new_items.append({
-                        "location_id": detect_city(title, desc),
-                        "item_type": "news",
-                        "tag": "Новости",
-                        "title": title,
-                        "body": desc,
-                        "image_url": img,
-                        "source_name": source_name,
-                        "source_url": link,
-                        "is_approved": True,
-                        "views_count": 52,
-                    })
-        except Exception as e:
-            print(f"Пропуск {source_name}: {e}")
-    return new_items
+            if len(title) < 15 or not link:
+                continue
+
+            if not body or body == title:
+                body = f"Подробности события читайте в материале источника «{source_name}»."
+            elif len(body) > 260:
+                body = body[:257].rsplit(" ", 1)[0] + "..."
+
+            results.append({
+                "title": title,
+                "body": body,
+                "source_name": source_name,
+                "source_url": link,
+                "image_url": extract_image(item, desc_raw),
+                "cities": detect_cities(f"{title} {body}", default_city),
+            })
+    except Exception as e:
+        print(f"RSS error ({url}): {e}")
+    return results
+
+
+def push_to_supabase(records: list):
+    if not SUPABASE_URL or not SUPABASE_KEY:
+        raise RuntimeError("Не заданы SUPABASE_URL или SUPABASE_KEY!")
+
+    endpoint = f"{SUPABASE_URL}/rest/v1/feed_items?on_conflict=external_id"
+    headers = {
+        "apikey": SUPABASE_KEY,
+        "Authorization": f"Bearer {SUPABASE_KEY}",
+        "Content-Type": "application/json",
+        "Prefer": "resolution=ignore-duplicates,return=minimal",
+    }
+
+    total_sent = 0
+    for i in range(0, len(records), 50):
+        chunk = records[i : i + 50]
+        r = requests.post(endpoint, json=chunk, headers=headers, timeout=20)
+        if r.status_code >= 300:
+            print(f"Supabase error {r.status_code}: {r.text}")
+        else:
+            total_sent += len(chunk)
+    print(f"Успешно отправлено записей: {total_sent}")
+
+
+def main():
+    all_raw = []
+    all_raw.extend(fetch_1tv_news())
+
+    for feed_url, src_name, def_city in DIRECT_FEEDS:
+        all_raw.extend(fetch_rss(feed_url, src_name, def_city, limit=30))
+
+    for city, queries in CITY_QUERIES.items():
+        for q in queries:
+            encoded_q = urllib.parse.quote(q)
+            gn_url = f"https://google.com{encoded_q}&hl=ru&gl=RU&ceid=RU:ru"
+            all_raw.extend(fetch_rss(gn_url, "Новости города", default_city=city, limit=15))
+
+    now_iso = datetime.now(timezone.utc).isoformat()
+    records = []
+    seen_ids = set()
+
+    for item in all_raw:
+        for city in item["cities"]:
+            raw_key = f"{city}|{item['title']}"
+            ext_id = hashlib.md5(raw_key.encode("utf-8")).hexdigest()
+            if ext_id in seen_ids:
+                continue
+            seen_ids.add(ext_id)
+            records.append({
+                "external_id": ext_id,
+                "type": "news",
+                "city": city,
+                "title": item["title"],
+                "body": item["body"],
+                "source_name": item["source_name"],
+                "source_url": item["source_url"],
+                "image_url": item["image_url"] or DEFAULT_IMG,
+                "is_approved": True,
+                "created_at": now_iso,
+            })
+
+    print(f"Собрано уникальных новостей: {len(records)}")
+    push_to_supabase(records)
+
 
 if __name__ == "__main__":
-    existing = get_existing_urls()
-    items = fetch_all(existing)
-    insert_news(items)
+    main()
