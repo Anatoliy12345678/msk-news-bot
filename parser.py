@@ -2,7 +2,6 @@ import os
 import re
 import html
 import json
-import hashlib
 import urllib.parse
 import urllib.request
 import urllib.error
@@ -11,6 +10,7 @@ from datetime import datetime, timezone
 
 SUPABASE_URL = os.environ.get("SUPABASE_URL", "").strip()
 SUPABASE_KEY = os.environ.get("SUPABASE_KEY", "").strip()
+PROTO = "https" + "://"
 
 HEADERS = {
     "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
@@ -42,13 +42,13 @@ CITY_QUERIES = {
 }
 
 DIRECT_FEEDS = [
-    ("https://" + "mosregtoday.ru/rss/", "Подмосковье сегодня", None),
-    ("https://" + "tass.ru/rss/v2.xml", "ТАСС", "moscow"),
-    ("https://" + "rssexport.rbc.ru/rbcnews/news/30/full.rss", "РБК", "moscow"),
-    ("https://" + "ria.ru/export/rss2/archive/index.xml", "РИА Новости", "moscow"),
+    (PROTO + "mosregtoday.ru/rss/", "Подмосковье сегодня", None),
+    (PROTO + "tass.ru/rss/v2.xml", "ТАСС", "moscow"),
+    (PROTO + "rssexport.rbc.ru/rbcnews/news/30/full.rss", "РБК", "moscow"),
+    (PROTO + "ria.ru/export/rss2/archive/index.xml", "РИА Новости", "moscow"),
 ]
 
-DEFAULT_IMG = "https://" + "https://unsplash.com"
+DEFAULT_IMG = PROTO + "https://unsplash.com"
 def http_get(url: str) -> bytes:
     req = urllib.request.Request(url, headers=HEADERS)
     with urllib.request.urlopen(req, timeout=15) as resp:
@@ -108,7 +108,7 @@ def detect_cities(text: str, default_city: str = None) -> list:
 def fetch_1tv_news() -> list:
     items = []
     try:
-        page_text = http_get("https://" + "www.1tv.ru/news").decode("utf-8", errors="ignore")
+        page_text = http_get(PROTO + "www.1tv.ru/news").decode("utf-8", errors="ignore")
         links = re.findall(
             r'<a[^>]+href=["\'](/news/\d{4}-\d{2}-\d{2}/[^"\']+)["\'][^>]*>(.*?)</a>',
             page_text,
@@ -116,7 +116,7 @@ def fetch_1tv_news() -> list:
         )
         seen = set()
         for path, inner in links:
-            full_url = "https://" + "www.1tv.ru" + path
+            full_url = PROTO + "www.1tv.ru" + path
             if full_url in seen:
                 continue
             title = clean_text(inner)
@@ -175,16 +175,35 @@ def fetch_rss(url: str, fallback_source: str, default_city: str = None, limit: i
         print(f"RSS error ({url}): {e}")
     return results
 
+def get_existing_keys() -> set:
+    existing = set()
+    try:
+        url = f"{SUPABASE_URL}/rest/v1/feed_items?select=location_id,title&order=created_at.desc&limit=1000"
+        req = urllib.request.Request(
+            url,
+            headers={
+                "apikey": SUPABASE_KEY,
+                "Authorization": f"Bearer {SUPABASE_KEY}",
+            },
+        )
+        with urllib.request.urlopen(req, timeout=15) as resp:
+            rows = json.loads(resp.read().decode("utf-8", errors="ignore"))
+            for row in rows:
+                existing.add(f"{row.get('location_id')}|{row.get('title')}")
+    except Exception as e:
+        print(f"Check existing warning: {e}")
+    return existing
+
 def push_to_supabase(records: list):
     if not SUPABASE_URL or not SUPABASE_KEY:
         raise RuntimeError("Не заданы SUPABASE_URL или SUPABASE_KEY!")
 
-    endpoint = f"{SUPABASE_URL}/rest/v1/feed_items?on_conflict=external_id"
+    endpoint = f"{SUPABASE_URL}/rest/v1/feed_items"
     headers = {
         "apikey": SUPABASE_KEY,
         "Authorization": f"Bearer {SUPABASE_KEY}",
         "Content-Type": "application/json",
-        "Prefer": "resolution=ignore-duplicates,return=minimal",
+        "Prefer": "return=minimal",
     }
 
     total_sent = 0
@@ -207,22 +226,20 @@ def main():
     for city, queries in CITY_QUERIES.items():
         for q in queries:
             encoded_q = urllib.parse.quote(q)
-            gn_url = "https://" + "https://google.com" + encoded_q + "&hl=ru&gl=RU&ceid=RU:ru"
+            gn_url = PROTO + "https://google.com" + encoded_q + "&hl=ru&gl=RU&ceid=RU:ru"
             all_raw.extend(fetch_rss(gn_url, "Новости города", default_city=city, limit=15))
 
     now_iso = datetime.now(timezone.utc).isoformat()
+    existing_keys = get_existing_keys()
     records = []
-    seen_ids = set()
 
     for item in all_raw:
         for city in item["cities"]:
             raw_key = f"{city}|{item['title']}"
-            ext_id = hashlib.md5(raw_key.encode("utf-8")).hexdigest()
-            if ext_id in seen_ids:
+            if raw_key in existing_keys:
                 continue
-            seen_ids.add(ext_id)
+            existing_keys.add(raw_key)
             records.append({
-                "external_id": ext_id,
                 "type": "news",
                 "location_id": city,
                 "title": item["title"],
@@ -234,8 +251,9 @@ def main():
                 "created_at": now_iso,
             })
 
-    print(f"Собрано уникальных новостей: {len(records)}")
-    push_to_supabase(records)
+    print(f"Собрано новых уникальных новостей: {len(records)}")
+    if records:
+        push_to_supabase(records)
 
 if __name__ == "__main__":
     main()
