@@ -1,11 +1,13 @@
 import os
 import re
 import html
+import json
 import hashlib
 import urllib.parse
+import urllib.request
+import urllib.error
 import xml.etree.ElementTree as ET
 from datetime import datetime, timezone
-import requests
 
 SUPABASE_URL = os.environ.get("SUPABASE_URL", "").strip()
 SUPABASE_KEY = os.environ.get("SUPABASE_KEY", "").strip()
@@ -49,13 +51,26 @@ DIRECT_FEEDS = [
 ]
 
 DEFAULT_IMG = "https://unsplash.com"
+def http_get(url: str) -> bytes:
+    req = urllib.request.Request(url, headers=HEADERS)
+    with urllib.request.urlopen(req, timeout=15) as resp:
+        return resp.read()
+
+def http_post(url: str, payload: list, headers: dict) -> tuple:
+    data = json.dumps(payload).encode("utf-8")
+    req = urllib.request.Request(url, data=data, headers=headers, method="POST")
+    try:
+        with urllib.request.urlopen(req, timeout=20) as resp:
+            return resp.status, resp.read().decode("utf-8", errors="ignore")
+    except urllib.error.HTTPError as e:
+        return e.code, e.read().decode("utf-8", errors="ignore")
+
 def clean_text(raw: str) -> str:
     if not raw:
         return ""
     text = html.unescape(raw)
     text = re.sub(r"<[^>]+>", " ", text)
     return re.sub(r"\s+", " ", text).strip()
-
 
 def extract_image(item, description_raw: str) -> str:
     enclosure = item.find("enclosure")
@@ -77,7 +92,6 @@ def extract_image(item, description_raw: str) -> str:
             return m.group(1)
     return ""
 
-
 def detect_cities(text: str, default_city: str = None) -> list:
     low = text.lower()
     matched = []
@@ -93,15 +107,13 @@ def detect_cities(text: str, default_city: str = None) -> list:
         return [default_city]
     return ["Москва (Весь город)"]
 
-
 def fetch_1tv_news() -> list:
     items = []
     try:
-        resp = requests.get("https://1tv.ru", headers=HEADERS, timeout=15)
-        resp.raise_for_status()
+        page_text = http_get("https://1tv.ru").decode("utf-8", errors="ignore")
         links = re.findall(
             r'<a[^>]+href=["\'](/news/\d{4}-\d{2}-\d{2}/[^"\']+)["\'][^>]*>(.*?)</a>',
-            resp.text,
+            page_text,
             re.S | re.I,
         )
         seen = set()
@@ -129,9 +141,8 @@ def fetch_1tv_news() -> list:
 def fetch_rss(url: str, fallback_source: str, default_city: str = None, limit: int = 25) -> list:
     results = []
     try:
-        resp = requests.get(url, headers=HEADERS, timeout=15)
-        resp.raise_for_status()
-        root = ET.fromstring(resp.content)
+        content = http_get(url)
+        root = ET.fromstring(content)
         for item in root.findall(".//item")[:limit]:
             title = clean_text(item.findtext("title", ""))
             desc_raw = item.findtext("description", "")
@@ -166,7 +177,6 @@ def fetch_rss(url: str, fallback_source: str, default_city: str = None, limit: i
         print(f"RSS error ({url}): {e}")
     return results
 
-
 def push_to_supabase(records: list):
     if not SUPABASE_URL or not SUPABASE_KEY:
         raise RuntimeError("Не заданы SUPABASE_URL или SUPABASE_KEY!")
@@ -182,13 +192,12 @@ def push_to_supabase(records: list):
     total_sent = 0
     for i in range(0, len(records), 50):
         chunk = records[i : i + 50]
-        r = requests.post(endpoint, json=chunk, headers=headers, timeout=20)
-        if r.status_code >= 300:
-            print(f"Supabase error {r.status_code}: {r.text}")
+        status_code, resp_text = http_post(endpoint, chunk, headers)
+        if status_code >= 300:
+            print(f"Supabase error {status_code}: {resp_text}")
         else:
             total_sent += len(chunk)
     print(f"Успешно отправлено записей: {total_sent}")
-
 
 def main():
     all_raw = []
@@ -229,7 +238,6 @@ def main():
 
     print(f"Собрано уникальных новостей: {len(records)}")
     push_to_supabase(records)
-
 
 if __name__ == "__main__":
     main()
