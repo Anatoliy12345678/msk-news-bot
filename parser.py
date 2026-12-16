@@ -6,7 +6,7 @@ import urllib.parse
 import urllib.request
 import urllib.error
 import xml.etree.ElementTree as ET
-from datetime import datetime, timezone
+from datetime import datetime, timezone timezone 
 
 
 SUPABASE_URL = os.environ.get("SUPABASE_URL", "").strip()
