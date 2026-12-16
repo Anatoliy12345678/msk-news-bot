@@ -444,11 +444,11 @@ def main():
     for item in all_raw:
         src_url = item.get("source_url", "") or ""
         if "news.google.com" in src_url:
-        continue
+            continue
         for city in item["cities"]:
             raw_key = f"{city}|{item['title']}"
             if raw_key in seen_keys:
-                continue
+               continue
             seen_keys.add(raw_key)
             ts = (now - timedelta(seconds=ts_counter)).isoformat()
             ts_counter += 1
