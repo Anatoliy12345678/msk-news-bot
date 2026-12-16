@@ -9,22 +9,32 @@ import xml.etree.ElementTree as ET
 from datetime import datetime, timedelta, timezone
 
 
+
+
 SUPABASE_URL = os.environ.get("SUPABASE_URL", "").strip()
 SUPABASE_KEY = os.environ.get("SUPABASE_KEY", "").strip()
 
+
 # Сколько верхних новостей каждого города обогащаем
-# картинкой и полным текстом.
-ENRICH_LIMIT = 15
+# картинкой и полным текстом. 0 = не обогащаем вовсе:
+# тап по новости ведёт на первоисточник.
+ENRICH_LIMIT = 0
+
+
 
 
 def u(parts, path=""):
     return "https://" + ".".join(parts) + path
 
 
+
+
 HEADERS = {
     "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
     "Accept-Language": "ru-RU,ru;q=0.9",
 }
+
+
 
 
 CITIES = {
@@ -37,7 +47,54 @@ CITIES = {
     "podolsk": ["подольск", "климовск", "щербинк", "домодедов", "львовск", "дубровиц", "кузнечик"],
     "mytishchi": ["мытищ", "пироговск", "медведков", "перловк", "тайнинск", "вешк"],
     "korolev": ["королев", "королёв", "юбилейн", "болшев", "щелков", "щёлков", "фрязин", "мытищинск"],
+    # Города России
+    "spb": ["санкт-петербург", "петербург", "спб"],
+    "novosibirsk": ["новосибирск"],
+    "ekaterinburg": ["екатеринбург", "екб"],
+    "kazan": ["казан"],
+    "nizhny_novgorod": ["нижегород", "нижний новгород", "нижнего новгорода", "нижнем новгороде"],
+    "chelyabinsk": ["челябинск"],
+    "samara": ["самар"],
+    "omsk": ["омск"],
+    "rostov": ["ростов"],
+    "ufa": ["уфа", "уфим"],
+    "krasnoyarsk": ["красноярск"],
+    "voronezh": ["воронеж"],
+    "perm": ["перм"],
+    "volgograd": ["волгоград"],
+    "krasnodar": ["краснодар"],
+    "saratov": ["саратов"],
+    "tolyatti": ["тольятти"],
+    "tyumen": ["тюмен"],
+    "izhevsk": ["ижевск"],
+    "barnaul": ["барнаул"],
+    "ulyanovsk": ["ульяновск"],
+    "irkutsk": ["иркутск"],
+    "khabarovsk": ["хабаровск"],
+    "yaroslavl": ["ярослав"],
+    "vladivostok": ["владивосток"],
+    "makhachkala": ["махачкал"],
+    "tomsk": ["томск"],
+    "orenburg": ["оренбург"],
+    "kemerovo": ["кемеров"],
+    "ryazan": ["рязан"],
+    "astrakhan": ["астрахан"],
+    "penza": ["пенз"],
+    "lipetsk": ["липецк"],
+    "tula": ["тул"],
+    "kirov": ["киров"],
+    "cheboksary": ["чебоксар"],
+    "kaliningrad": ["калининград"],
+    "bryansk": ["брянск"],
+    "kursk": ["курск"],
+    "tver": ["твер"],
+    "belgorod": ["белгород"],
+    "stavropol": ["ставропол"],
+    "sochi": ["сочи"],
+    "ivanovo": ["иванов"],
 }
+
+
 
 
 CITY_NAMES_RU = {
@@ -52,6 +109,8 @@ CITY_NAMES_RU = {
 }
 
 
+
+
 DIRECT_FEEDS = [
     (u(["mosregtoday", "ru"], "/rss/"), "Подмосковье сегодня", False),
     (u(["riamo", "ru"], "/rss/"), "РИАМО", False),
@@ -64,13 +123,21 @@ DIRECT_FEEDS = [
     (u(["rg", "ru"], "/xml/index.xml"), "Российская газета", True),
     (u(["aif", "ru"], "/rss/news.php"), "Аргументы и Факты", True),
     (u(["www", "gazeta", "ru"], "/export/rss/lenta.xml"), "Газета.Ru", True),
+    # Спортивные источники
+    (u(["www", "sports", "ru"], "/rss/topnews.xml"), "Sports.ru", True),
+    (u(["www", "championat", "com"], "/rss/news/"), "Чемпионат", True),
+    (u(["rssexport", "rbc", "ru"], "/rbcnews/sport/30/full.rss"), "РБК Спорт", True),
 ]
+
+
 
 
 def http_get(url: str, timeout: int = 12) -> tuple:
     req = urllib.request.Request(url, headers=HEADERS)
     with urllib.request.urlopen(req, timeout=timeout) as resp:
         return resp.geturl(), resp.read()
+
+
 
 
 def fetch_og_image(url: str, current_img: str) -> str:
@@ -97,6 +164,8 @@ def fetch_og_image(url: str, current_img: str) -> str:
     except Exception:
         pass
     return ""
+
+
 
 
 def fetch_full_text(url: str) -> str:
@@ -150,12 +219,16 @@ def fetch_full_text(url: str) -> str:
     return text
 
 
+
+
 def clean_text(raw: str) -> str:
     if not raw:
         return ""
     text = html.unescape(raw)
     text = re.sub(r"<[^>]+>", " ", text)
     return re.sub(r"\s+", " ", text).strip()
+
+
 
 
 def extract_image(item, description_raw: str) -> str:
@@ -177,19 +250,27 @@ def extract_image(item, description_raw: str) -> str:
     return ""
 
 
+
+
 def detect_cities(text: str, allow_moscow: bool = True) -> list:
+    """Находит упомянутые города в тексте. Ищем с начала слова,
+    чтобы «тоОМСК» не засчитывался как Омск."""
     low = text.lower()
     matched = []
     for city, keywords in CITIES.items():
         if city == "moscow":
             continue
-        if any(kw in low for kw in keywords):
-            matched.append(city)
+        for kw in keywords:
+            if re.search(r"\b" + kw, low):
+                matched.append(city)
+                break
     if matched:
         return matched
     if allow_moscow:
         return ["moscow"]
     return []
+
+
 
 
 def fetch_mosreg_city_search(city_id: str, city_ru: str) -> list:
@@ -230,6 +311,8 @@ def fetch_mosreg_city_search(city_id: str, city_ru: str) -> list:
     return results
 
 
+
+
 def fetch_regions_city_search(city_id: str, city_ru: str) -> list:
     results = []
     base = u(["regions", "ru"])
@@ -265,6 +348,8 @@ def fetch_regions_city_search(city_id: str, city_ru: str) -> list:
     except Exception as e:
         print(f"Regions ({city_id}) warning: {e}")
     return results
+
+
 
 
 def fetch_1tv_news() -> list:
@@ -303,6 +388,8 @@ def fetch_1tv_news() -> list:
     return items
 
 
+
+
 def fetch_rss(url: str, fallback_source: str, allow_moscow: bool = True, limit: int = 200) -> list:
     results = []
     try:
@@ -316,19 +403,24 @@ def fetch_rss(url: str, fallback_source: str, allow_moscow: bool = True, limit: 
             source_el = item.find("source")
             source_name = clean_text(source_el.text) if (source_el is not None and source_el.text) else fallback_source
 
+
             if len(title) < 15 or not link:
                 continue
+
 
             if not body or body == title:
                 body = f"Подробности события читайте в материале источника «{source_name}»."
             elif len(body) > 260:
                 body = body[:257].rsplit(" ", 1)[0] + "..."
 
+
             cities = detect_cities(f"{title} {body}", allow_moscow=allow_moscow)
             if not cities:
                 continue
 
+
             rss_img = extract_image(item, desc_raw)
+
 
             results.append({
                 "title": title,
@@ -341,6 +433,8 @@ def fetch_rss(url: str, fallback_source: str, allow_moscow: bool = True, limit: 
     except Exception as e:
         print(f"RSS error ({url}): {e}")
     return results
+
+
 
 
 def enrich_top(items: list, limit: int = ENRICH_LIMIT) -> None:
@@ -366,6 +460,8 @@ def enrich_top(items: list, limit: int = ENRICH_LIMIT) -> None:
     )
 
 
+
+
 def fetch_ads_from_supabase() -> list:
     if not SUPABASE_URL or not SUPABASE_KEY:
         return []
@@ -384,22 +480,28 @@ def fetch_ads_from_supabase() -> list:
         return []
 
 
+
+
 def main():
     all_raw = []
     all_raw.extend(fetch_1tv_news())
 
+
     for feed_url, src_name, allow_moscow in DIRECT_FEEDS:
         all_raw.extend(fetch_rss(feed_url, src_name, allow_moscow=allow_moscow, limit=250))
+
 
     for city_id, city_ru in CITY_NAMES_RU.items():
         all_raw.extend(fetch_mosreg_city_search(city_id, city_ru))
         all_raw.extend(fetch_regions_city_search(city_id, city_ru))
+
 
     existing_ads = fetch_ads_from_supabase()
     seen_keys = set()
     now = datetime.now(timezone.utc)
     ts_counter = 0
     by_city = {c: [] for c in CITIES}
+
 
     for item in all_raw:
         for city in item["cities"]:
@@ -421,16 +523,20 @@ def main():
                 "created_at": ts,
             }) 
 
+
     news_records = []
     for city, items in by_city.items():
         print(f"Город {city}: {len(items)} уникальных новостей, обогащаю топ-{ENRICH_LIMIT}...")
         enrich_top(items, ENRICH_LIMIT)
         news_records.extend(items[:60])
 
+
     combined = existing_ads + news_records
     with open("feed.json", "w", encoding="utf-8") as f:
         json.dump(combined, f, ensure_ascii=False)
     print(f"Всего сохранено в feed.json: {len(combined)}")
+
+
 
 
 if __name__ == "__main__":
