@@ -397,7 +397,8 @@ def main():
 
     existing_ads = fetch_ads_from_supabase()
     seen_keys = set()
-    now_iso = datetime.now(timezone.utc).isoformat()
+        now = datetime.now(timezone.utc)
+    ts_counter = 0
     by_city = {c: [] for c in CITIES}
 
     for item in all_raw:
@@ -406,16 +407,19 @@ def main():
             if raw_key in seen_keys:
                 continue
             seen_keys.add(raw_key)
+            ts = (now - timedelta(seconds=ts_counter)).isoformat()
+            ts_counter += 1
             by_city[city].append({
                 "location_id": city,
                 "title": item["title"],
                 "body": item["body"],
+                "content": item.get("content", ""),
                 "source_name": item["source_name"],
                 "source_url": item["source_url"],
                 "image_url": item["image_url"] or "",
                 "is_approved": True,
-                "created_at": now_iso,
-            })
+                "created_at": ts,
+            }) 
 
     news_records = []
     for city, items in by_city.items():
