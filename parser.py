@@ -87,6 +87,10 @@ def fetch_og_image(url: str, current_img: str) -> str:
             r'<meta[^>]+content=["\'](https?://[^"\']+)["\'][^>]+property=["\']og:image["\']',
             page,
             re.I,
+        ) or re.search(
+            r'<meta[^>]+name=["\']twitter:image["\'][^>]+content=["\'](https?://[^"\']+)["\']',
+            page,
+            re.I,
         )
         if m_og:
             return m_og.group(1)
@@ -97,25 +101,53 @@ def fetch_og_image(url: str, current_img: str) -> str:
 
 def fetch_full_text(url: str) -> str:
     """Вытаскивает основной текст статьи со страницы новости."""
+    text = ""
     try:
-        _, raw_bytes = http_get(url, timeout=8)
+        _, raw_bytes = http_get(url, timeout=10)
         page = raw_bytes.decode("utf-8", errors="ignore")
+        # Убираем служебные блоки, чтобы не тащить мусор из меню и футера.
+        page = re.sub(
+            r"<(script|style|nav|header|footer|aside|form)[^>]*>.*?</\1>",
+            " ",
+            page,
+            flags=re.S | re.I,
+        )
         # Если на странице есть тег article — берём текст из него.
         m = re.search(r"<article[^>]*>(.*?)</article>", page, re.S | re.I)
         chunk = m.group(1) if m else page
         paragraphs = []
-        total = 0
         for p in re.findall(r"<p[^>]*>(.*?)</p>", chunk, re.S | re.I):
             t = clean_text(p)
-            if len(t) > 60:
+            if len(t) > 40:
                 paragraphs.append(t)
-                total += len(t)
-            if total > 4000:
-                break
         text = "\n\n".join(paragraphs)
-        return text[:5000]
+        if len(text) > 4000:
+            text = text[:4000]
+        # Запасной способ 1: текст статьи в разметке JSON-LD.
+        if len(text) < 200:
+            m3 = re.search(r'"articleBody"\s*:\s*"((?:[^"\\]|\\.)*?)"', page)
+            if m3:
+                try:
+                    text = json.loads('"' + m3.group(1) + '"')
+                    text = re.sub(r"\s+", " ", text).strip()
+                except Exception:
+                    pass
+        # Запасной способ 2: мета-описание страницы.
+        if len(text) < 200:
+            m2 = re.search(
+                r'<meta[^>]+name=["\']description["\'][^>]+content=["\']([^"\']{80,})["\']',
+                page,
+                re.I,
+            ) or re.search(
+                r'<meta[^>]+content=["\']([^"\']{80,})["\'][^>]+name=["\']description["\']',
+                page,
+                re.I,
+            )
+            if m2:
+                text = clean_text(m2.group(1))
     except Exception:
-        return ""
+        text = ""
+    return text
 
 
 def clean_text(raw: str) -> str:
@@ -313,15 +345,25 @@ def fetch_rss(url: str, fallback_source: str, allow_moscow: bool = True, limit: 
 
 def enrich_top(items: list, limit: int = ENRICH_LIMIT) -> None:
     """Для верхних новостей города подтягивает og-картинку и полный текст."""
+    ok_img = 0
+    ok_text = 0
     for item in items[:limit]:
         url = item.get("source_url", "")
         if not url.startswith("http"):
             continue
         if not item.get("image_url"):
             item["image_url"] = fetch_og_image(url, "")
+        if item.get("image_url"):
+            ok_img += 1
         content = fetch_full_text(url)
-        if content:
+        # Полный текст записываем, только если он длиннее анонса из RSS.
+        if content and len(content) > len(item.get("body", "")):
             item["content"] = content
+        if item.get("content"):
+            ok_text += 1
+    print(
+        f"Обогащение топ-{limit}: картинка у {ok_img}, полный текст у {ok_text}."
+    )
 
 
 def fetch_ads_from_supabase() -> list:
