@@ -397,7 +397,7 @@ def main():
 
     existing_ads = fetch_ads_from_supabase()
     seen_keys = set()
-        now = datetime.now(timezone.utc)
+    now = datetime.now(timezone.utc)
     ts_counter = 0
     by_city = {c: [] for c in CITIES}
 
