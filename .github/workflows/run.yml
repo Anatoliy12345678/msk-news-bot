@@ -1,7 +1,7 @@
 name: Collect News
 on:
   schedule:
-    - cron: "*/10 * * * *"  # каждые 5 минут
+    - cron: "*/10 * * * *"  # каждые 10 минут
   workflow_dispatch:      # чтобы можно было запустить вручную
 concurrency:
   group: collect-news
