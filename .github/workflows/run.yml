@@ -1,9 +1,8 @@
 name: Collect News
 on:
   schedule:
-    - cron: '*/30 * * * *'
-  workflow_dispatch:
-
+    - cron: "*/5 * * * *"  # каждые 5 минут
+  workflow_dispatch:      # чтобы можно было запустить вручную
 concurrency:
   group: collect-news
   cancel-in-progress: true
