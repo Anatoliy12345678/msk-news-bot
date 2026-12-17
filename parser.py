@@ -9,31 +9,22 @@ import xml.etree.ElementTree as ET
 from datetime import datetime, timedelta, timezone
 
 
-
-
 SUPABASE_URL = os.environ.get("SUPABASE_URL", "").strip()
 SUPABASE_KEY = os.environ.get("SUPABASE_KEY", "").strip()
-
 
 # Сколько верхних новостей каждого города обогащаем картинкой.
 # Полный текст не тянем: тап по новости ведёт на первоисточник.
 ENRICH_LIMIT = 20
 
 
-
-
 def u(parts, path=""):
     return "https://" + ".".join(parts) + path
-
-
 
 
 HEADERS = {
     "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
     "Accept-Language": "ru-RU,ru;q=0.9",
 }
-
-
 
 
 CITIES = {
@@ -94,8 +85,6 @@ CITIES = {
 }
 
 
-
-
 CITY_NAMES_RU = {
     "odintsovo": "Одинцово",
     "lyubertsy": "Люберцы",
@@ -106,8 +95,6 @@ CITY_NAMES_RU = {
     "mytishchi": "Мытищи",
     "korolev": "Королёв",
 }
-
-
 
 
 DIRECT_FEEDS = [
@@ -129,14 +116,10 @@ DIRECT_FEEDS = [
 ]
 
 
-
-
 def http_get(url: str, timeout: int = 12) -> tuple:
     req = urllib.request.Request(url, headers=HEADERS)
     with urllib.request.urlopen(req, timeout=timeout) as resp:
         return resp.geturl(), resp.read()
-
-
 
 
 def fetch_og_image(url: str, current_img: str) -> str:
@@ -165,16 +148,12 @@ def fetch_og_image(url: str, current_img: str) -> str:
     return ""
 
 
-
-
 def clean_text(raw: str) -> str:
     if not raw:
         return ""
     text = html.unescape(raw)
     text = re.sub(r"<[^>]+>", " ", text)
     return re.sub(r"\s+", " ", text).strip()
-
-
 
 
 def extract_image(item, description_raw: str) -> str:
@@ -196,8 +175,6 @@ def extract_image(item, description_raw: str) -> str:
     return ""
 
 
-
-
 def detect_cities(text: str, allow_moscow: bool = True) -> list:
     """Находит упомянутые города в тексте. Ищем с начала слова,
     чтобы «тоОМСК» не засчитывался как Омск."""
@@ -215,8 +192,6 @@ def detect_cities(text: str, allow_moscow: bool = True) -> list:
     if allow_moscow:
         return ["moscow"]
     return []
-
-
 
 
 def fetch_mosreg_city_search(city_id: str, city_ru: str) -> list:
@@ -257,8 +232,6 @@ def fetch_mosreg_city_search(city_id: str, city_ru: str) -> list:
     return results
 
 
-
-
 def fetch_regions_city_search(city_id: str, city_ru: str) -> list:
     results = []
     base = u(["regions", "ru"])
@@ -294,8 +267,6 @@ def fetch_regions_city_search(city_id: str, city_ru: str) -> list:
     except Exception as e:
         print(f"Regions ({city_id}) warning: {e}")
     return results
-
-
 
 
 def fetch_1tv_news() -> list:
@@ -334,8 +305,6 @@ def fetch_1tv_news() -> list:
     return items
 
 
-
-
 def fetch_rss(url: str, fallback_source: str, allow_moscow: bool = True, limit: int = 200) -> list:
     results = []
     try:
@@ -349,24 +318,19 @@ def fetch_rss(url: str, fallback_source: str, allow_moscow: bool = True, limit: 
             source_el = item.find("source")
             source_name = clean_text(source_el.text) if (source_el is not None and source_el.text) else fallback_source
 
-
             if len(title) < 15 or not link:
                 continue
-
 
             if not body or body == title:
                 body = f"Подробности события читайте в материале источника «{source_name}»."
             elif len(body) > 260:
                 body = body[:257].rsplit(" ", 1)[0] + "..."
 
-
             cities = detect_cities(f"{title} {body}", allow_moscow=allow_moscow)
             if not cities:
                 continue
 
-
             rss_img = extract_image(item, desc_raw)
-
 
             results.append({
                 "title": title,
@@ -379,8 +343,6 @@ def fetch_rss(url: str, fallback_source: str, allow_moscow: bool = True, limit: 
     except Exception as e:
         print(f"RSS error ({url}): {e}")
     return results
-
-
 
 
 def enrich_top(items: list, limit: int = ENRICH_LIMIT) -> None:
@@ -396,8 +358,6 @@ def enrich_top(items: list, limit: int = ENRICH_LIMIT) -> None:
         if item.get("image_url"):
             ok_img += 1
     print(f"Обогащение топ-{limit}: картинки подтянуты у {ok_img} новостей.")
-
-
 
 
 def fetch_ads_from_supabase() -> list:
@@ -418,21 +378,16 @@ def fetch_ads_from_supabase() -> list:
         return []
 
 
-
-
 def main():
     all_raw = []
     all_raw.extend(fetch_1tv_news())
 
-
     for feed_url, src_name, allow_moscow in DIRECT_FEEDS:
         all_raw.extend(fetch_rss(feed_url, src_name, allow_moscow=allow_moscow, limit=250))
-
 
     for city_id, city_ru in CITY_NAMES_RU.items():
         all_raw.extend(fetch_mosreg_city_search(city_id, city_ru))
         all_raw.extend(fetch_regions_city_search(city_id, city_ru))
-
 
     existing_ads = fetch_ads_from_supabase()
     seen_keys = set()
@@ -440,11 +395,10 @@ def main():
     ts_counter = 0
     by_city = {c: [] for c in CITIES}
 
-
     for item in all_raw:
         src_url = item.get("source_url", "") or ""
         if "news.google.com" in src_url:
-        continue
+            continue
         for city in item["cities"]:
             raw_key = f"{city}|{item['title']}"
             if raw_key in seen_keys:
@@ -464,20 +418,19 @@ def main():
                 "created_at": ts,
             })
 
-
     news_records = []
     for city, items in by_city.items():
         print(f"Город {city}: {len(items)} уникальных новостей, обогащаю топ-{ENRICH_LIMIT}...")
         enrich_top(items, ENRICH_LIMIT)
-        news_records.extend(items[:60])
-
+        # Оставляем только новости с картинкой — без фото в ленту не попадают.
+        items_with_img = [it for it in items if it.get("image_url")]
+        print(f"Город {city}: с картинкой — {len(items_with_img)} из {len(items)}.")
+        news_records.extend(items_with_img[:60])
 
     combined = existing_ads + news_records
     with open("feed.json", "w", encoding="utf-8") as f:
         json.dump(combined, f, ensure_ascii=False)
     print(f"Всего сохранено в feed.json: {len(combined)}")
-
-
 
 
 if __name__ == "__main__":
